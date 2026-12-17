@@ -36,8 +36,8 @@ dialog footer{padding:10px 0 0}
 </form></dialog>
 <script src="../runtime/bridge.js"></script>
 <script>
-connectPrd();
 const {title, rows, states} = __RECORDS__;
+connectPrd({context: () => ({page: title.trim() || 'records'})});
 const get = id => document.querySelector('[data-prd="'+id+'"]');
 const modal = document.querySelector('dialog');
 document.title = document.querySelector('h1').textContent = title;

@@ -47,9 +47,12 @@ function startPrdReader() {
         </div>
       </div>
       <aside>
-        <div id="switch" role="group" aria-label="操作模式" aria-keyshortcuts="A" title="按 A 切换实际操作和控件逻辑">
-          <button id="live" aria-pressed="true">实际操作<kbd aria-hidden="true">A</kbd></button>
-          <button id="inspect" disabled aria-pressed="false">控件逻辑<kbd aria-hidden="true">A</kbd></button>
+        <div id="readerTools">
+          <button id="fullPrd" aria-haspopup="dialog" title="打开完整 PRD 阅读页">完整 PRD</button>
+          <div id="switch" role="group" aria-label="操作模式" aria-keyshortcuts="A" title="按 A 切换实际操作和控件逻辑">
+            <button id="live" aria-pressed="true">实际操作<kbd aria-hidden="true">A</kbd></button>
+            <button id="inspect" disabled aria-pressed="false">控件逻辑<kbd aria-hidden="true">A</kbd></button>
+          </div>
         </div>
         <div id="referenceTools">
           <div id="hintRow">
@@ -64,7 +67,7 @@ function startPrdReader() {
           </section>
         </div>
         <section id="directory">
-          <div class="title"><h2 id="listTitle">PRD 文档</h2><span id="count"></span>
+          <div class="title"><h2 id="listTitle">控件目录</h2><span id="count"></span>
             <button id="treeToggle" aria-pressed="false" hidden>控件树</button>
             <select id="filter" aria-label="筛选说明"><option value="all">全部状态</option><option value="changes">有改动</option><option id="noNote" value="empty" hidden>未写说明</option></select>
           </div>
@@ -90,6 +93,25 @@ function startPrdReader() {
         </section>
       </aside>
     </main>
+    <dialog id="fullDocument" aria-labelledby="docTitle">
+      <div class="docBar">
+        <button id="returnPrototype" autofocus title="返回原型（Esc）">返回原型</button>
+        <h1 id="docTitle">完整 PRD</h1><span id="docProject"></span>
+        <span id="docRevision"></span>
+      </div>
+      <div class="docAside">
+        <div class="title"><strong>文档目录</strong><span id="docCount" aria-live="polite"></span>
+          <select id="docFilter" aria-label="筛选完整 PRD">
+            <option value="all">全部内容</option><option value="changes">有改动</option>
+            <option value="notes">有独立说明</option><option value="empty">无独立说明</option>
+          </select>
+        </div>
+        <label class="search"><input id="docQuery" type="search" aria-label="搜索完整 PRD" placeholder="搜索标题、编号或正文"></label>
+        <div id="docIndex" role="navigation" aria-label="文档目录"></div>
+        <select id="docJump" aria-label="跳转到说明"></select>
+      </div>
+      <div id="docBody" tabindex="0" role="region" aria-label="需求正文"></div>
+    </dialog>
     <dialog id="manualCopy">
       <h2 id="copyTitle">复制引用</h2><p>浏览器未允许自动复制。请手动复制下方文字，粘贴到 Codex。</p>
       <textarea id="copyText" aria-label="引用内容" readonly></textarea>
@@ -139,7 +161,7 @@ function startPrdReader() {
     </dialog>
     <div id="toast" role="status" hidden></div>`;
   for (const [id, name] of Object.entries({mark:'logo', refresh:'refresh', version:'versions', original:'open', import:'upload', export:'download',
-    live:'live', inspect:'inspect', previousControl:'back', nextControl:'back', locate:'locate', close:'close', detailToggle:'next'})) {
+    fullPrd:'file', returnPrototype:'back', live:'live', inspect:'inspect', previousControl:'back', nextControl:'back', locate:'locate', close:'close', detailToggle:'next'})) {
     $(id).insertAdjacentHTML('afterbegin', icon(name));
   }
   $('product').textContent = book.title;
@@ -271,6 +293,7 @@ function startPrdReader() {
     if (book.domain) {
       doc.domain = clone(book.domain);
       doc.buildHash = build?.hash || null;
+      if (build?.parts) doc.buildParts = clone(build.parts);
     }
     if (!same(prior?.items,records.base)) doc.base = records.base;
     if (!same(prior?.structure,records.baseStructure)) doc.baseStructure = records.baseStructure;
@@ -573,9 +596,9 @@ function startPrdReader() {
   // Keep browsing separate from saved revisions, prototype undo and temporary references.
   const previous = [], next = [];
   function currentVisit() {
-    const {label,kind,note,citationLabel} = selection;
+    const {label,kind,note,citationLabel,context:origin} = selection;
     const relations = !$('relations').hidden;
-    return {id:active, picked:{label,kind,note,citationLabel}, relations,
+    return {id:active, picked:{label,kind,note,citationLabel,context:origin}, relations,
       scroll:$(relations ? 'relations' : 'contents').scrollTop, title:$('controlName').textContent};
   }
   function updateSteps() {
@@ -641,12 +664,150 @@ function startPrdReader() {
       treeMode = !treeMode;
       $('treeToggle').setAttribute('aria-pressed',treeMode);
       $('treeToggle').textContent = treeMode ? '说明列表' : '控件树';
-      $('listTitle').textContent = treeMode ? '控件树' : 'PRD 文档';
+      $('listTitle').textContent = treeMode ? '控件树' : '控件目录';
       $('noNote').hidden = !treeMode;
       if (!treeMode && $('filter').value === 'empty') $('filter').value = 'all';
       list();
     };
   }
+  function groupNotes(entries,query,filter) {
+    const groups = new Map();
+    let count = 0;
+    for (const [id, item] of entries) {
+      if (filter === 'changes' && !changed(id)) continue;
+      if (filter === 'notes' && item.status === 'empty') continue;
+      if (!['all','changes','notes'].includes(filter) && filter !== item.status) continue;
+      if (query && !keys.some(k => item[k]?.toLowerCase().includes(query)) && !id.toLowerCase().includes(query)) continue;
+      if (!groups.has(item.group)) groups.set(item.group, []);
+      groups.get(item.group).push([id,item]);
+      count++;
+    }
+    return {groups,count};
+  }
+  function appendFields(body,item) {
+    for (const [key,label] of Object.entries(fields)) {
+      const section = element('div','','field');
+      section.append(element('label',label),element('p',item[key] || (key === 'source' ? noSource : '待补充')));
+      if (key === 'motion') for (const url of item[key].match(/https?:\/\/[^\s<>"'，。]+/g) || []) {
+        const a = element('a','打开动效参考 ↗');
+        a.href = url; a.rel = 'noopener noreferrer'; a.target = '_blank';
+        section.append(a);
+      }
+      body.append(section);
+    }
+  }
+  // This reading page has its own URL, filters and scroll position. Leave the live iframe mounted.
+  const fullDocument = $('fullDocument'), docBody = $('docBody'), docIndex = $('docIndex');
+  const docQuery = $('docQuery'), docFilter = $('docFilter'), docJump = $('docJump');
+  docQuery.parentElement.insertAdjacentHTML('afterbegin',icon('search'));
+  const docRows = [];
+  let docCurrent, docRecords;
+  function markChapter() {
+    if (!fullDocument.open || !docRows.length) return;
+    const atEnd = docBody.scrollTop + docBody.clientHeight >= docBody.scrollHeight - 1;
+    let current = docRows[0];
+    for (const row of docRows) {
+      if (!atEnd && row.article.offsetTop > docBody.scrollTop + 40) break;
+      current = row;
+    }
+    if (docCurrent === current) return;
+    docCurrent?.link.removeAttribute('aria-current');
+    docCurrent = current;
+    current.link.setAttribute('aria-current','location');
+    docJump.value = current.id;
+    if (current.link.offsetTop < docIndex.scrollTop ||
+        current.link.offsetTop + current.link.offsetHeight > docIndex.scrollTop + docIndex.clientHeight) {
+      docIndex.scrollTop = current.link.offsetTop - docIndex.clientHeight / 3;
+    }
+  }
+  function inheritedNote(data) {
+    return data?.ancestors.slice().reverse().find(c => Object.hasOwn(records.items,c.id));
+  }
+  function renderDocument() {
+    // Lead with the written requirements. Keep controls without their own note in an appendix.
+    const entries = Object.entries(records.items);
+    const {describeLinks} = reportFor();
+    for (const control of graph?.listControls({status:'empty'}) || []) {
+      entries.push([control.id,{title:control.title,group:'附录 · 无独立说明的控件',status:'empty'}]);
+    }
+    const {groups,count} = groupNotes(entries,docQuery.value.trim().toLowerCase(),docFilter.value);
+    $('docProject').textContent = book.title;
+    $('docRevision').textContent = 'V' + currentVersion() + ' · r' + (records.revision || 0);
+    $('docCount').textContent = (count === entries.length ? count : count + ' / ' + entries.length) + ' 项';
+    docRows.length = 0;
+    docCurrent = null;
+    docIndex.replaceChildren();
+    docJump.replaceChildren();
+    docBody.replaceChildren();
+    for (const [name,rows] of groups) {
+      docIndex.append(element('h3',name));
+      const options = element('optgroup');
+      options.label = name;
+      docJump.append(options);
+      for (const [id,item] of rows) {
+        const article = element('article');
+        const link = button('',() => { docBody.scrollTop = article.offsetTop; },'item');
+        link.append(element('span',item.title));
+        link.title = item.title;
+        docIndex.append(link);
+        options.append(new Option(item.title,id));
+        docRows.push({id,link,article});
+        const meta = element('div','','docMeta');
+        meta.append(element('span',name),element('code',id));
+        if (changed(id)) {
+          link.append(element('i','','docDot'));
+          meta.append(changeFlag('有改动'));
+        }
+        if (item.status === 'confirmed') meta.append(element('small','已确认','approved'));
+        article.append(meta,element('h2',item.title));
+        const data = graph?.getControl(id);
+        if (item.status === 'empty') {
+          const parent = inheritedNote(data);
+          article.append(element('p',parent ? '沿用「' + parent.title + '」的说明。' : '尚无独立说明。','docMissing'));
+        } else appendFields(article,item);
+        const links = data && describeLinks(data,false,false);
+        if (links?.length) {
+          const details = element('details','','docRelations');
+          details.append(element('summary','控件关系'));
+          for (const line of links) details.append(element('p',line));
+          article.append(details);
+        }
+        docBody.append(article);
+      }
+    }
+    docJump.disabled = !count;
+    if (!count) docBody.append(element('p',entries.length ? '没有匹配的内容。试试其他关键词或切换到全部内容。' : '当前项目还没有控件说明。','quiet'));
+    docIndex.scrollTop = docBody.scrollTop = 0;
+    docRecords = records;
+    markChapter();
+  }
+  docBody.onscroll = markChapter;
+  docQuery.oninput = docFilter.onchange = renderDocument;
+  docJump.onchange = () => docRows[docJump.selectedIndex]?.link.click();
+  function documentRoute() {
+    const open = location.hash === '#full-prd';
+    if (open === fullDocument.open) return;
+    if (!open) return fullDocument.close();
+    setPan(false);
+    fullDocument.showModal();
+    if (docRecords !== records) renderDocument();
+    else markChapter();
+  }
+  $('fullPrd').onclick = () => {
+    history.pushState({fromPrototype:true},'', '#full-prd');
+    documentRoute();
+  };
+  $('returnPrototype').onclick = () => {
+    if (history.state?.fromPrototype) return history.back();
+    history.replaceState(null,'',location.href.split('#')[0]);
+    documentRoute();
+  };
+  fullDocument.oncancel = event => {
+    event.preventDefault();
+    $('returnPrototype').click();
+  };
+  window.addEventListener('hashchange',documentRoute);
+
   function list() {
     inspector?.close();
     $('directory').hidden = false;
@@ -668,15 +829,7 @@ function startPrdReader() {
       $('changes').textContent = delta().length + ' 项改动';
       return;
     }
-    const groups = new Map();
-    let count = 0;
-    for (const [id, item] of entries) {
-      if (filter === 'changes' ? !changed(id) : filter !== 'all' && filter !== item.status) continue;
-      if (!keys.some(k => item[k].toLowerCase().includes(query)) && !id.includes(query)) continue;
-      if (!groups.has(item.group)) groups.set(item.group, []);
-      groups.get(item.group).push([id,item]);
-      count++;
-    }
+    const {groups,count} = groupNotes(entries,query,filter);
     $('list').replaceChildren();
     for (const [group, rows] of groups) {
       $('list').append(element('h3',group));
@@ -696,7 +849,8 @@ function startPrdReader() {
   }
   function currentReference() {
     const label = selection.citationLabel || selection.label || $('controlName').textContent;
-    return {id:active, label, page:context.page, role:context.role, kind:'control', controlKind:selection.kind};
+    const origin = selection.context || context;
+    return {id:active, label, page:origin.page, role:origin.role, kind:'control', controlKind:selection.kind};
   }
   function hasReference(ref) {
     return references.some(r => r.page === ref.page && r.role === ref.role && r.id === ref.id &&
@@ -794,7 +948,9 @@ function startPrdReader() {
   function show(id) {
     const switched = active !== id;
     active = id;
-    const data = graph?.getControl(id), item = records.items[id] || emptyNote(data,id);
+    const data = graph?.getControl(id);
+    const parent = !records.items[id] && inheritedNote(data);
+    const item = records.items[id] || (parent && records.items[parent.id]) || emptyNote(data,id);
     $('directory').hidden = true;
     $('detail').hidden = false;
     const body = $('contents');
@@ -809,29 +965,22 @@ function startPrdReader() {
     const relationScroll = switched ? 0 : $('relations').scrollTop;
     inspector?.render(id,$('controlName').textContent,selection.kind);
     if (relationScroll) $('relations').scrollTop = relationScroll;
-    const description = [item.group,context.page !== item.group && context.page,context.role,
+    const origin = selection.context || context;
+    const description = [item.group,origin.page !== item.group && origin.page,origin.role,
       data && graph.label(data.control.kind),selection.label !== item.title && selection.label,selection.note];
     body.append(element('p',description.filter(Boolean).join(' · '),'context'));
+    if (parent) body.append(element('p','沿用「' + parent.title + '」的说明','quiet'));
     if (changed(id)) body.append(element('p','有改动 · 见导出文档','quiet'));
     for (const event of activities(id).filter(a => a.action !== '需求').reverse().slice(0,3)) {
       body.append(element('h3',event.action + '改动'),element('p',event.summary,'context'));
     }
-    for (const [key,label] of Object.entries(fields)) {
-      const section = element('div','','field');
-      section.append(element('label',label),element('p',item[key] || (key === 'source' ? noSource : '待补充')));
-      if (key === 'motion') for (const url of item[key].match(/https?:\/\/[^\s<>"'，。]+/g) || []) {
-        const a = element('a','打开动效参考 ↗');
-        a.href = url; a.rel = 'noopener noreferrer'; a.target = '_blank';
-        section.append(a);
-      }
-      body.append(section);
-    }
+    appendFields(body,item);
     body.scrollTop = scroll;
     renderRegions();
   }
   function hint() {
     $('hint').textContent = !$('relations').hidden ? '关系链接单击高亮，双击看说明。' :
-      inspecting ? '单击看说明，按 S 或双击加入引用。' : '在左侧操作原型，或从下方查阅需求。';
+      inspecting ? '单击看说明，按 S 或双击加入引用。' : '操作原型时，同步显示控件说明。';
   }
   function prototypeUrl(refresh = false) {
     const url = new URL(book.src,location.href);
@@ -920,9 +1069,15 @@ function startPrdReader() {
       pending = '';
     } else if (msg.type === 'context') {
       const changedView = context.page !== msg.context.page || context.role !== msg.context.role;
+      const changedRole = context.role !== msg.context.role;
       context = msg.context;
-      if (active && changedView) list();
+      // A navigation click is often followed by a context report from the destination.
+      if (active && changedView && (inspecting || changedRole)) list();
       else renderRegions();
+    } else if (msg.type === 'activate' && !inspecting) {
+      if (!validId(msg.id) || !msg.context || msg.id === 'prd-global') return;
+      visit(msg.id,msg);
+      hint();
     } else if (msg.type === 'area-description' && inspecting && msg.context?.page === context.page) {
       const hits = Array.isArray(msg.hits) ? msg.hits.slice(0,8)
         .filter(h => validId(h?.id) && typeof h.label === 'string' && h.label.trim())
@@ -1141,7 +1296,7 @@ function startPrdReader() {
         groups:groups.map(g => ({id:g.id,title:g.title,markdown:render(g),count:g.ids.length}))});
       return {content,name:name+'-'+split+'.zip',mime:'application/zip'};
     }
-    return {graph,records,edition,delta,changeRows,partition,markdownContent,exportBundle};
+    return {graph,records,edition,delta,changeRows,partition,markdownContent,exportBundle,describeLinks};
   }
   function exportBundle(options) {
     return reportFor(options.version).exportBundle(options);
@@ -1511,6 +1666,7 @@ function startPrdReader() {
   if (embedded) frame.srcdoc = window.PRD_PACK.page;
   else frame.src = prototypeUrl();
   $('shell').append(frame);
+  documentRoute();
   setTimeout(() => {
     if (!ready) $('hint').textContent = '原型未连接，控件逻辑已禁用。仍可查阅PRD 文档。';
   },5000);

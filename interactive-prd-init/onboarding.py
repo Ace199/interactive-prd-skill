@@ -96,6 +96,7 @@ class Bind(HTMLParser):
         self.html, self.changes, self.nodes, self.keys = html, [], [], set()
         self.offsets = [0] + [m.end() for m in re.finditer('\n', html)]
         self.entry = None
+        self.has_build = False
         self.caption = None
         self.feed(html)
         self.close()
@@ -106,6 +107,13 @@ class Bind(HTMLParser):
         offset = self.offsets[line-1] + col
         if tag == 'body':
             self.entry = offset + len(self.get_starttag_text())
+        if tag == 'script' and ('data-prd-build' in attrs or
+                                (attrs.get('src') or '').split('?')[0].endswith('prd-versions.js')):
+            if (self.has_build or 'data-prd-build' not in attrs or 'async' in attrs
+                    or attrs.get('src') not in ('./data/prd-versions.js', 'data/prd-versions.js')
+                    or (attrs.get('type') or '').lower() not in ('', 'text/javascript', 'application/javascript')):
+                raise ValueError('原型的版本脚本冲突，请先核对 data-prd-build')
+            self.has_build = True
         if tag == 'script' and 'bridge.js' in (attrs.get('src') or ''):
             raise ValueError('已有桥接脚本，请核对现有绑定，勿重复接入')
         if tag not in ('button','input','select','textarea','summary','a') and 'data-prd' not in attrs:
@@ -145,8 +153,9 @@ class Bind(HTMLParser):
     def result(self, args):
         if self.entry is None or re.search(r'\bconnectPrd\s*\(', self.html):
             raise ValueError('需要带 body 且尚未接入的静态 HTML 页面')
-        self.changes.append((self.entry, '\n<script src="../runtime/bridge.js"></script>'
-                            '<script>connectPrd()</script>\n'))
+        build = '' if self.has_build else '<script defer src="./data/prd-versions.js" data-prd-build></script>'
+        self.changes.append((self.entry, '\n' + build + '<script src="../runtime/bridge.js"></script>'
+                             "<script>connectPrd({context: () => ({page: document.title.trim() || 'page'})})</script>\n"))
         html = self.html
         for pos, content in sorted(self.changes, reverse=True):
             html = html[:pos] + content + html[pos:]

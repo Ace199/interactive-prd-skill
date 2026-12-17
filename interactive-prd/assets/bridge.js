@@ -223,7 +223,17 @@ window.connectPrd = function connectPrd({ resolve, locateRegion, settings, onRea
         return;
       }
     }
-    if (!inspecting) return;
+    if (!inspecting) {
+      // Capture the activating control before a handler removes the menu, row or whole page.
+      // No preventDefault, highlight, focus change or synthetic click in live mode.
+      if (e.type === 'click' && e.button === 0 && !panHeld) {
+        let hit = identify(e.target);
+        if (!hit || hit.passive || hit.el.closest(':disabled,[aria-disabled="true"],[hidden]')) return;
+        if (!explicit(hit.id)) hit = findControl(null, hit.el);
+        if (hit) send('activate', details(hit));
+      }
+      return;
+    }
     const key = e.type.startsWith('key');
     const shortcut = key && (e.ctrlKey || e.metaKey) && /^[syz]$/i.test(e.key);
     if (!shortcut && settings && e.target.closest?.(settings)) return;

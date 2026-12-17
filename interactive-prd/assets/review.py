@@ -1,4 +1,4 @@
-"""Read-only, version-specific handoff for a project. No project scripts are executed."""
+"""Read-only project handoff. --finish also validates generated reader data with Node."""
 import argparse
 from collections import deque
 from contextlib import closing
@@ -83,14 +83,14 @@ def archived(data, target):
             items = graph = None
         if row['name'] == target:
             require(doc and doc.get('domain'), '该历史版没有冻结的对象资料，不能混入当前决定')
-            return doc['domain'], items, graph, doc.get('buildHash'), doc['revision']
+            return doc['domain'], items, graph, doc.get('buildHash'), doc['revision'], doc.get('buildParts')
     raise ValueError('找不到指定版本')
 
 
 class Markup(HTMLParser):
     def __init__(self):
         super().__init__()
-        self.keys, self.bridge = set(), False
+        self.keys, self.bridge, self.builds = set(), False, 0
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -98,6 +98,10 @@ class Markup(HTMLParser):
             self.keys.add(attrs['data-prd'])
         if tag == 'script' and (attrs.get('src') or '').split('?')[0].endswith('/runtime/bridge.js'):
             self.bridge = True
+        if (tag == 'script' and 'data-prd-build' in attrs and 'async' not in attrs
+                and (attrs.get('type') or '').lower() in ('','text/javascript','application/javascript')
+                and (attrs.get('src') or '').split('?')[0] in ('data/prd-versions.js','./data/prd-versions.js')):
+            self.builds += 1
 
 
 def current_inputs(root, runtime, ws):
@@ -110,16 +114,89 @@ def current_inputs(root, runtime, ws):
     blockers = []
     if not markup.bridge or not re.search(r'\bconnectPrd\s*\(', build['page']):
         blockers.append('缺少桥接脚本或初始化调用')
+    if markup.builds != 1:
+        blockers.append('原型入口需加载一次 data/prd-versions.js，并标记 data-prd-build')
+    if re.search(r'\bconnectPrd\s*\(\s*\)', build['page']):
+        blockers.append('原型未提供 context.page，框选区域不可用')
     if not pack['change_log']():
         blockers.append('未找到可索引的首条项目记录')
     try:
-        ws['portable'](root)
+        portable = ws['portable'](root)
     except (ValueError, OSError, sqlite3.Error) as error:
+        portable = None
         blockers.append('工作区未同步 · ' + str(error))
-    return build['build']['hash'], markup.keys, blockers
+    return build['build']['hash'], markup.keys, blockers, portable, build['build'].get('parts')
 
 
-def assess(root, ws, version=None, focus=None, control=None, scan=None):
+def dependencies(rule, controls, actions, graph, objects, edges, notes, note_for):
+    """Trace named triggers, direct effects, inherited notes and exact field links.
+    A shared output (e.g. a list) does not make every sibling's text a dependency.
+    """
+    keys = set(rule.get('controls', []))
+    direct = {k for k, action in actions.items() if action['fromId'] in keys}
+    related = direct | {k for k, action in actions.items() if action['toId'] in keys}
+    writes = set(rule.get('writes', []))
+    fields = set(writes)
+    for flow in graph['flows']:
+        if flow['interactionId'] in direct:
+            fields.update(flow['reads'] + flow['writes'])
+            writes.update(flow['writes'])
+        if any(o['controlId'] in keys for o in flow['outputs']):
+            related.add(flow['interactionId'])
+    effects = [flow for flow in graph['flows'] if flow['interactionId'] in related]
+    outputs = {o['controlId'] for flow in effects for o in flow['outputs']}
+    for k in related:
+        outputs.update([actions[k]['fromId'], actions[k]['toId']])
+    affected = (keys | outputs) - {None}
+    # Shared fields matter for changes to another action's data contract, not its help text.
+    shared = [f for f in graph['flows'] if f['interactionId'] not in related
+              and (fields.intersection(f['writes']) or writes.intersection(f['reads']))]
+    contracts = related | {f['interactionId'] for f in shared}
+    owners = set(rule['objects'])
+    for k, obj in objects.items():
+        if fields.intersection(obj.get('aliases', [])) or affected.intersection(obj.get('controls', [])):
+            owners.add(k)
+    relations = [e for e in edges if {e['from'], e['to']} & owners]
+    # Capture the path and actual note provider, including a switch from inherited to direct.
+    path = set()
+    providers = {}
+    for key in affected:
+        providers[key] = note_for(key)
+        while key in controls and key not in path:
+            path.add(key)
+            key = controls[key]['parentId']
+    payload = dict(controls={k:controls[k] for k in path}, providers=providers,
+                   notes={k:notes[k] for k in set(providers.values()) if k},
+                   interactions={k:actions[k] for k in contracts},
+                   flows={f['id']:f for f in effects + shared},
+                   objects={k:objects[k] for k in owners}, relations={e['id']:e for e in relations})
+    return affected, owners, payload
+
+
+def reader_check(runtime, root, project):
+    """Use the trusted sibling validator only after portable verified the generated catalog."""
+    import subprocess
+    try:
+        run = subprocess.run(['node', str(runtime / 'check.mjs'), '--json', str(root / 'runtime/project-data.js')],
+                             capture_output=True, encoding='utf8', errors='replace', timeout=30)
+    except FileNotFoundError as error:
+        raise ValueError('未找到 Node.js，无法运行阅读器检查。请使用 Node.js 18.3+。') from error
+    except subprocess.TimeoutExpired as error:
+        raise ValueError('阅读器检查超时') from error
+    require(run.returncode == 0, '阅读器校验失败 · ' + run.stderr[:500])
+    result = json.loads(run.stdout)
+    require(result['project'] == project, '阅读器资料项目编号不符')
+    return result
+
+
+def stage_verified(check, stage):
+    # Scope evidence inherits this rule's fingerprint. Never use a stale or incomplete observation.
+    stages = check.get('verification', {}).get('stages', {})
+    evidence = stages.get(stage) if isinstance(stages, dict) else None
+    return check['status'] == '已验证' and isinstance(evidence, str) and bool(evidence.strip())
+
+
+def assess(root, ws, version=None, focus=None, control=None, scan=None, finish=False, rule_id=None):
     cfg = ws['read_json'](ws['safe'](root,'project.json'))
     dbfile = ws['safe'](root, ws['DATABASE'])
     with closing(sqlite3.connect(dbfile.as_uri()+'?mode=ro', uri=True)) as db:
@@ -129,24 +206,51 @@ def assess(root, ws, version=None, focus=None, control=None, scan=None):
     current = data['editions'][-1]['next'] if data['editions'] else data['version']
     version = current if version is None else version
     historical = version != current
+    runtime = Path(__file__).resolve().parent
+    maintenance = None
     if historical:
+        require(not finish, '维护完成检查只适用于当前版本，历史资料请使用 --strict')
         require(scan is None, '不可把当前画面用于历史验收')
-        model, notes, graph, build, revision = archived(data, version)
+        model, notes, graph, build, revision, parts = archived(data, version)
         validate(model, data['id'])
         observed, issues = set(), []
     else:
         model = load_model(root, data['id']) or {}
         notes, graph, revision = data['items'], data['structure'], data['revision']
-        build, observed, issues = current_inputs(root, Path(__file__).resolve().parent, ws)
+        build, observed, issues, portable, parts = current_inputs(root, runtime, ws)
+        if portable:
+            require(portable['etag'] == ws['digest'](cfg, data), '检查期间资料发生变化，请重试')
+        if finish:
+            maintenance = dict(portable=bool(portable), reader=None)
+            if portable:
+                maintenance['reader'] = reader_check(runtime, root, data['id'])
+                orphan = maintenance['reader']['unassignedNotes']
+                if orphan:
+                    issues.append('说明没有对应控件 · ' + ', '.join(orphan))
     controls = {c['id']: c for c in graph['controls']}
+    if parts is not None:
+        require(isinstance(parts, dict) and isinstance(parts.get('files'), list)
+                and isinstance(parts.get('shared'), str) and parts['shared'], '原型文件摘要不完整')
+        for item in parts['files']:
+            require(isinstance(item, dict) and isinstance(item.get('controls'), list) and item['controls']
+                    and item.get('path') and item.get('hash'), '原型文件绑定不完整')
+            unknown = set(item['controls']) - controls.keys()
+            if unknown:
+                issues.append('原型文件绑定了未知控件 · '+item['path']+' · '+', '.join(sorted(unknown)))
+                parts = None
+                break
     actions = {a['id']:a for a in graph['interactions']}
     objects = {o['id']:o for o in model.get('objects', [])}
     edges = model.get('relations', [])
     rules = model.get('rules', [])
+    scanned = set()
     if scan is not None:
-        require(isinstance(scan, list) and all(isinstance(r,dict) and isinstance(r.get('id'),str) for r in scan),
+        require(isinstance(scan, list) and all(isinstance(r,dict) and isinstance(r.get('id'), str)
+                and r['id'].strip() and type(r.get('instances', 1)) is int
+                and r.get('instances', 1) > 0 for r in scan),
                 '请传入 scanBindings() 的 JSON 数组')
-        observed.update(r['id'] for r in scan)
+        scanned = {r['id'] for r in scan}
+        observed.update(scanned)
     for name, value in [('控件',controls),('交互',actions),('数据流',graph['flows']),('控件说明',notes),
                         ('业务对象',objects),('业务规则',rules)]:
         if not value:
@@ -176,6 +280,10 @@ def assess(root, ws, version=None, focus=None, control=None, scan=None):
             key = controls[key]['parentId']
         return None
 
+    if rule_id is not None:
+        require(not focus and not control, '--rule 单独使用，不能同时限定对象或控件')
+        require(any(r['id'] == rule_id for r in rules), '该版本中未登记这条决定')
+    scoped = bool(focus or control or rule_id)
     selected = set(objects)
     if focus:
         matched = {k for k,o in objects.items() if focus in (k,o['title'],*o.get('aliases',[]))}
@@ -183,13 +291,51 @@ def assess(root, ws, version=None, focus=None, control=None, scan=None):
         selected = matched
     if control:
         require(control in controls, '控件编号不存在')
-        mapped = {k for k,o in objects.items() if control in o.get('controls',[])}
-        mapped.update(k for r in rules if control in r.get('controls',[]) for k in r['objects'])
+    relevant, scope = [], set()
+    mapped = set()
+    for rule in rules:
+        if rule_id and rule['id'] != rule_id:
+            continue
+        affected, owners, payload = dependencies(rule, controls, actions, graph, objects, edges, notes, note_for)
+        if not selected.intersection(owners):
+            continue
+        bound = set(payload['controls'])
+        # A consumer's implementation does not change its upstream producer's behavior.
+        inputs = {field for flow in payload['flows'].values()
+                  if actions[flow['interactionId']]['fromId'] in rule.get('controls', []) for field in flow['reads']}
+        bound.update(actions[flow['interactionId']]['fromId'] for flow in payload['flows'].values()
+                     if inputs.intersection(flow['writes']))
+        if control and control not in bound:
+            continue
+        mapped.update(owners)
+        scope.update(affected)
+        definition = {k:v for k,v in rule.items() if k!='verification'}
+        files = [item for item in parts['files'] if bound.intersection(item['controls'])] if parts else []
+        rule_build = [parts['shared'], files] if parts and rule.get('controls') else build
+        signature = fingerprint(['rule-v2', data['id'], rule_build, definition, payload])
+        paths = [item['path'] for item in files] if parts else None
+        relevant.append((rule, signature, sorted(bound), paths))
+    if rule_id:
+        selected = set(mapped)
+    elif control:
+        relevant.sort(key=lambda item: control not in item[0].get('controls', []))
+        scope.add(control)
+        mapped.update(k for k,o in objects.items() if control in o.get('controls',[]))
         mapped.update(k for f in flows if control in (f['source'],f['target'],*f['outputs']) for k in f['owners'])
         selected &= mapped
-        require(selected, '该控件尚未映射到业务对象')
-    reachable = set(selected)
-    queue = deque(selected)
+        if not selected:
+            issues.append('该控件尚未映射到所选业务对象 · '+control)
+    else:
+        scope.update(key for k in selected for key in objects[k].get('controls', []))
+    if not scoped:
+        scope.update(controls)
+    relevant_flows = [f for f in flows if f['source'] in scope or
+                      (not control and not rule_id and selected.intersection(f['owners'])) or
+                      (control and control in (f['target'], *f['outputs']))]
+    for flow in relevant_flows:
+        scope.update({flow['source'], flow['target'], *flow['outputs']} - {None})
+    reachable = selected | mapped
+    queue = deque(reachable)
     while queue:
         item = queue.popleft()
         for edge in edges:
@@ -197,14 +343,6 @@ def assess(root, ws, version=None, focus=None, control=None, scan=None):
             if item in ends:
                 queue.extend(ends-reachable)
                 reachable.update(ends)
-    scoped = bool(focus or control)
-    relevant = [r for r in rules if selected.intersection(r['objects'])]
-    relevant_flows = [f for f in flows if not scoped or selected.intersection(f['owners'])]
-    scope = {key for k in selected for key in objects[k].get('controls',[])}
-    scope.update(key for r in relevant for key in r.get('controls',[]))
-    scope.update(f['source'] for f in relevant_flows)
-    if not scoped:
-        scope.update(controls)
     if scoped and not relevant:
         issues.append('所选范围尚未登记验收规则')
     unknown = sorted(scope-controls.keys())
@@ -223,8 +361,8 @@ def assess(root, ws, version=None, focus=None, control=None, scan=None):
                         and not (field=='source' and notes[k].get('sources')))
         if absent:
             issues.append('控件说明缺少'+label+' · '+', '.join(absent))
-    noflow = sorted(aid for aid,act in actions.items() if act['fromId'] in scope and
-                    not any(flow['interactionId']==aid for flow in graph['flows']))
+    linked_actions = {flow['interactionId'] for flow in graph['flows']}
+    noflow = sorted(aid for aid,act in actions.items() if act['fromId'] in scope and aid not in linked_actions)
     if noflow:
         issues.append('交互缺少数据流 · '+', '.join(noflow))
     unlinked = sorted(triggers-{key for rule in rules for key in rule.get('controls',[])})
@@ -242,7 +380,7 @@ def assess(root, ws, version=None, focus=None, control=None, scan=None):
                         issues.append('画板要求持续维护，尚未登记节点映射')
                     break
     checks = []
-    for rule in relevant:
+    for rule, signature, related_controls, paths in relevant:
         keys = rule.get('controls',[])
         gaps = []
         if not keys or not all(k in controls and note_for(k) for k in keys):
@@ -268,11 +406,13 @@ def assess(root, ws, version=None, focus=None, control=None, scan=None):
         for key in rule.get('writes',[]):
             if key not in writes:
                 gaps.append('数据流未登记写入 '+key)
-        signature = fingerprint([proof,{k:v for k,v in rule.items() if k!='verification'}])
+        definition = {k:v for k,v in rule.items() if k!='verification'}
         verification = rule.get('verification',{})
+        # Earlier evidence is valid only while its original full-project proof still matches.
+        legacy = verification.get('fingerprint') == fingerprint([proof, definition])
         status = '待验证'
         if verification:
-            if verification.get('fingerprint') != signature or not build:
+            if not build or (not legacy and verification.get('fingerprint') != signature):
                 status = '资料变化，待复测'
             elif not all(isinstance(verification.get(k),str) and verification[k].strip()
                          for k in ('actual','evidence')):
@@ -281,7 +421,17 @@ def assess(root, ws, version=None, focus=None, control=None, scan=None):
                 status = '行为不一致'
             elif verification.get('result')=='pass':
                 status = '已验证'
-        checks.append(dict(rule, gaps=gaps, status=status, fingerprint=signature))
+        bindings = []
+        for key in keys:
+            provider = note_for(key)
+            note = notes.get(provider, {})
+            visibility = ('本次画面已见' if key in scanned else
+                          '本次画面未见' if scan is not None else '未提供画面扫描')
+            bindings.append(dict(control=key, note=provider, title=note.get('title',''),
+                                 rule=note.get('rule') or note.get('purpose',''), check=note.get('check',''),
+                                 visibility=visibility))
+        checks.append(dict(rule, gaps=gaps, status=status, fingerprint=signature, bindings=bindings,
+                           legacyEvidence=legacy, relatedControls=related_controls, prototypeFiles=paths))
     boards = []
     for board in model.get('boards',[]):
         if scoped and not scope.intersection(board['controls']):
@@ -297,11 +447,29 @@ def assess(root, ws, version=None, focus=None, control=None, scan=None):
         if state != '节点文字一致':
             issues.append(board['tool']+' '+board['node']+' · '+state)
     acceptance = model.get('acceptance',{})
+    stages = {}
     for stage in ('standalone','embedded','return','exception'):
         evidence = acceptance.get(stage,{})
-        if not (isinstance(evidence,dict) and evidence.get('fingerprint')==proof and
-                evidence.get('result')=='pass' and isinstance(evidence.get('evidence'), str) and evidence['evidence'].strip()):
-            issues.append('缺少本轮实测 · '+stage)
+        current = isinstance(evidence, dict) and evidence.get('fingerprint') == proof
+        if (current and evidence.get('result')=='pass' and isinstance(evidence.get('evidence'), str)
+                and evidence['evidence'].strip()):
+            stages[stage] = '全局实测'
+        elif (scoped and checks and not current and all(stage_verified(c, stage) for c in checks)):
+            stages[stage] = '范围实测'
+        else:
+            stages[stage] = '未通过' if current and evidence.get('result') == 'fail' else '待验证'
+            issues.append(('实测未通过 · ' if stages[stage]=='未通过' else '缺少本轮实测 · ')+stage)
+    differences = []
+    for check in checks:
+        if check['status'] == '已验证' and not check['gaps']:
+            continue
+        verification = check.get('verification', {})
+        differences.append(dict(id=check['id'], title=check.get('title',check['id']), objects=check['objects'],
+                                steps=check.get('steps',[]), fingerprint=check['fingerprint'],
+                                decision=check['decision'], expected=check['expected'],
+                                source=check.get('source',''), bindings=check['bindings'], gaps=check['gaps'],
+                                status=check['status'], actual=verification.get('actual',''),
+                                evidence=verification.get('evidence','')))
     ready = not issues and bool(checks) and all(not c['gaps'] and c['status']=='已验证' for c in checks)
     return dict(project=data['id'], version=version, revision=revision, historical=historical,
                 fingerprint=proof, ready=ready, issues=issues, selected=sorted(selected),
@@ -309,22 +477,53 @@ def assess(root, ws, version=None, focus=None, control=None, scan=None):
                 relations=[e for e in edges if e['from'] in reachable],
                 controls=[dict(id=k, path=path(k), note=note_for(k)) for k in sorted(scope & controls.keys())],
                 flows=relevant_flows, rules=checks, boards=boards, unlinked=unlinked, unknown=extra,
-                acceptance=acceptance)
+                acceptance=acceptance, stages=stages, maintenance=maintenance,
+                scope=dict(object=focus, control=control, rule=rule_id), differences=differences,
+                retest=[c['id'] for c in checks if c['status'] != '已验证'])
 
-def sections(report):
+def sections(report, gaps_only=False):
     objects = {o['id']:o['title'] for o in report['objects']}
     result = []
     def add(group, keys, title, *paragraphs):
         result.append((group,' '.join(keys),title,[text for text in paragraphs if text]))
+    if report.get('maintenance'):
+        audit = report['maintenance']
+        counts = (audit['reader'] or {}).get('counts')
+        add('维护检查', [], '项目文件和阅读器',
+            '数据库、派生资料、日志和离线包已核对' if audit['portable'] else '项目未同步，跳过阅读器校验',
+            ('阅读器结构有效 · {controls} 个控件 · {interactions} 项交互 · {flows} 条数据流 · {notes} 条说明'
+             .format(**counts)) if counts else '')
+    for diff in report['differences']:
+        previous = diff['status'] == '资料变化，待复测'
+        lines = []
+        for row in diff['bindings']:
+            label = row['control']
+            if row['note'] and row['note'] != label:
+                label += '（沿用 '+row['note']+'）'
+            visibility = '' if row['visibility']=='未提供画面扫描' else ' · '+row['visibility']
+            lines.append('说明 · '+label+'　'+(row['rule'] or '缺失')+visibility)
+            if row['check'] and row['check'] != row['rule']:
+                lines.append('验收 · '+label+'　'+row['check'])
+        add('决定、控件说明与实测差异',diff['objects'],
+            diff['title']+' · '+diff['id']+' · '+diff['status'],
+            ('已确认　' if diff['decision']=='confirmed' else '待决定　')+diff['expected'],
+            '依据　'+(diff['source'] or '未记录'),
+            ('上次观察　' if previous else '实测　')+str(diff['actual'] or '尚无操作记录'),
+            '证据　'+str(diff['evidence']) if diff['evidence'] else '',
+            *['待核对　'+gap for gap in diff['gaps']],
+            '复现　'+' → '.join(diff['steps']) if diff['steps'] else '', *lines)
+    if report['issues']:
+        add('未完成项',[], '当前检查范围内的缺口', *report['issues'])
+    if gaps_only:
+        return result
     for rule in report['rules']:
-        proof = rule.get('verification',{})
-        add('决定与验收',rule['objects'],rule.get('title',rule['id'])+' · '+rule['status'],
+        if rule['gaps'] or rule['status'] != '已验证':
+            continue
+        proof = rule['verification']
+        add('已验证的决定',rule['objects'],rule.get('title',rule['id'])+' · '+rule['id'],
             '预期　'+rule['expected'], '步骤　'+' → '.join(rule.get('steps', [])),
-            '依据　'+rule.get('source','未记录')+' · '+('已确认' if rule['decision']=='confirmed' else '待决定'),
-            '控件　'+'、'.join(rule.get('controls',[])),
-            *['待核对　'+gap for gap in rule['gaps']],
-            '观察　'+str(proof.get('actual','')) if proof else '',
-            '证据　'+str(proof.get('evidence','')) if proof else '')
+            '依据　'+rule['source'], '控件　'+'、'.join(rule['controls']),
+            '观察　'+proof['actual'], '证据　'+proof['evidence'])
     for item in report['objects']:
         add('业务对象',[item['id']],item['title']+' · '+item['id'],
             item.get('description'), '关键属性　'+'、'.join(item.get('fields',[])),
@@ -344,20 +543,26 @@ def sections(report):
         add('画板核对',[o['id'] for o in report['objects'] if set(b['controls']).intersection(o.get('controls',[]))],
             b['tool']+' · '+b['label']+' · '+b['status'],b['file']+' · '+b['node'],
             '绑定控件　'+'、'.join(b['controls']))
-    if report['issues']:
-        add('未完成项',[], '当前检查范围内的缺口', *report['issues'])
     return result
 
 
-def render(report, fmt):
+def render(report, fmt, gaps_only=False):
     if fmt == 'json':
+        if gaps_only:
+            report = {k:v for k,v in report.items() if k not in
+                      ('objects','relations','controls','flows','rules','boards','acceptance')}
         return json.dumps(report, ensure_ascii=False, indent=2) + '\n'
     title = f"{report['project']} · {report['version']} · r{report['revision']}"
     summary = '已登记范围检查通过，开发前仍需评审' if report['ready'] else '仍需核对，不能据此判定可交付'
+    scope = report['scope']
+    label = ' · '.join(str(x) for x in (scope['object'],scope['control'],scope['rule']) if x)
+    summary = ('限定范围 · '+label if label else '全项目')+' · '+summary
+    summary += ' · '+str(len(report['rules']))+' 条规则中 '+str(len(report['differences']))+' 条需核对'
+    rows = sections(report, gaps_only)
     if fmt == 'md':
-        lines = ['# '+title, '', summary, '']
+        lines = ['# '+escape(title), '', escape(summary), '']
         last = None
-        for group, _, name, parts in sections(report):
+        for group, _, name, parts in rows:
             if group != last:
                 lines.extend(['## '+group,''])
                 last = group
@@ -367,7 +572,7 @@ def render(report, fmt):
         '<button data-filter="'+o['id']+'" aria-pressed="false">'+escape(o['title'])+'</button>'
         for o in report['objects'])
     groups = {}
-    for group, keys, name, parts in sections(report):
+    for group, keys, name, parts in rows:
         groups.setdefault(group,[]).append('<article data-ids="'+escape(keys)+'"><h3>'+escape(name)+'</h3>'+
             ''.join('<p>'+escape(v)+'</p>' for v in parts)+'</article>')
     cards = ''.join('<section><h2>'+name+'</h2><div>'+''.join(rows)+'</div></section>' for name,rows in groups.items())
@@ -382,8 +587,8 @@ p{margin:4px 0;color:#4b5e75}small{color:#426793}strong{color:#895207}
 nav{position:sticky;top:0;padding:15px 0;display:flex;flex-wrap:wrap;gap:7px;background:#f5f7fa;border-bottom:1px solid #dbe4ee}
 button{font:inherit;font-size:14px;padding:6px 14px;border-radius:7px;cursor:pointer;color:#234166;background:white;border:1px solid #dbe4ee}
 button[aria-pressed=true]{background:#2654b8;color:white}
-</style><main><small>''' + escape(title) + '''</small><h1>业务对象与验收</h1><strong>''' + summary + '''</strong>
-<p>选择对象查看关联决定、关系和读写入口。底部未完成项按整份报告统计。</p><nav>''' + switches + '</nav>'+cards+'''</main>
+</style><main><small>''' + escape(title) + '''</small><h1>业务对象与验收</h1><strong>''' + escape(summary) + '''</strong>
+<p>选择对象查看关联决定、关系和读写入口。未完成项按报告范围统计。画面扫描只能证明控件出现过，行为结论以实测记录为准。</p><nav>''' + switches + '</nav>'+cards+'''</main>
 <script>
 for(const b of document.querySelectorAll('button')) b.onclick=()=>{
   for(const o of document.querySelectorAll('button')) o.setAttribute('aria-pressed',String(o===b));
@@ -402,22 +607,25 @@ def main():
     parser.add_argument('--root', type=Path, default=ws['DEFAULT'])
     parser.add_argument('--object')
     parser.add_argument('--control')
+    parser.add_argument('--rule', help='只看指定编号的决定及其验收缺口')
     parser.add_argument('--version')
     parser.add_argument('--scan', type=Path)
+    parser.add_argument('--finish', action='store_true', help='核对当前工作区、阅读器和验收证据，包含 --strict')
+    parser.add_argument('--gaps', action='store_true', help='只列差异、缺口和检查结论')
     parser.add_argument('--strict', action='store_true', help='有缺口或无实测时退出码为 2')
     parser.add_argument('--format', choices=['md','json','html'], default='md')
     parser.add_argument('--out', type=Path, help='新文件，不覆盖原有报告')
     args = parser.parse_args()
     try:
         report = assess(args.root.resolve(), ws, args.version, args.object, args.control,
-                        ws['read_json'](args.scan) if args.scan else None)
-        result = render(report, args.format)
+                        ws['read_json'](args.scan) if args.scan else None, finish=args.finish, rule_id=args.rule)
+        result = render(report, args.format, args.gaps)
         if args.out:
             with args.out.open('x', encoding='utf8') as f:
                 f.write(result)
         else:
             print(result, end='')
-        if args.strict and not report['ready']:
+        if (args.strict or args.finish) and not report['ready']:
             parser.exit(2, '存在未核对项，请查看评审报告。\n')
     except (OSError, ValueError, TypeError, KeyError, sqlite3.Error) as error:
         parser.exit(1, str(error)+'\n')

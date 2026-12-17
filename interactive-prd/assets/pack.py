@@ -77,8 +77,34 @@ class Page(HTMLParser):
         self.lines = [0] + [m.end() for m in re.finditer("\n", html)]
         self.edits = []
         self.scripts = []
+        self.scoped_files = {}
         self.marked = False
         self.body_end = None
+
+    def scope_file(self, attrs, path, slot):
+        if "data-prd-controls" not in attrs:
+            return
+        keys = (attrs["data-prd-controls"] or "").split()
+        if (not keys or not path.is_relative_to(ROOT)
+                or not all(re.fullmatch("[a-z][a-z0-9-]{0,79}", k) for k in keys)):
+            raise ValueError("data-prd-controls 只适用于原型内的独立脚本或样式表，须给出控件编号")
+        self.scoped_files[slot] = dict(path=path.relative_to(ROOT).as_posix(), controls=sorted(set(keys)))
+
+    def build_parts(self):
+        # Keep the markup, resource order, inline content and every undeclared resource shared.
+        # Hash after inlining so a change to an image inside a stylesheet counts as well.
+        shared = hashlib.sha256(self.html.encode())
+        files = []
+        for kind, entries in (("edit", self.edits), ("script", self.scripts)):
+            for index, entry in enumerate(entries):
+                content = entry[2] if kind == "edit" else entry
+                digest = hashlib.sha256(content.encode()).hexdigest()
+                binding = self.scoped_files.get((kind, index))
+                if binding:
+                    files.append(dict(binding, hash=digest))
+                else:
+                    shared.update(digest.encode())
+        return dict(shared=shared.hexdigest(), files=files)
 
     def source_offset(self):
         line, col = self.getpos()
@@ -99,6 +125,7 @@ class Page(HTMLParser):
             path = local(ROOT, attrs["href"])
             source = css(path.parent, path.read_text(encoding="utf-8-sig"))
             media = escape(attrs.get("media", "all"))
+            self.scope_file(attrs, path, ("edit", len(self.edits)))
             self.edits.append((start, end, f'<style media="{media}">\n{source}\n</style>'))
         elif tag in ("script", "style"):
             self.block = (start, end, attrs)
@@ -133,7 +160,9 @@ class Page(HTMLParser):
             self.edits.append((start, self.html.index(">", end) + 1, ""))
             return
         if "src" in attrs:
-            source = local(ROOT, attrs["src"]).read_text(encoding="utf-8-sig")
+            path = local(ROOT, attrs["src"])
+            self.scope_file(attrs, path, ("script", len(self.scripts)))
+            source = path.read_text(encoding="utf-8-sig")
         self.scripts.append("<script>\n" + javascript(source) + "\n</script>")
         self.edits.append((start, self.html.index(">", end) + 1, ""))
 
@@ -142,6 +171,7 @@ class Page(HTMLParser):
         self.close()
         if not self.marked or self.body_end is None:
             raise ValueError("index.html must have <html> and </body> tags.")
+        self.parts = self.build_parts() if self.scoped_files else None
         self.edits.append((self.body_end, self.body_end, "\n".join(self.scripts) + "\n"))
         pieces, cursor = [], 0
         for start, end, replacement in sorted(self.edits):
@@ -169,11 +199,14 @@ def change_log():
 
 
 def pack_data():
-    page = Page(local(ROOT, "index.html").read_text(encoding="utf-8-sig")).build()
+    parser = Page(local(ROOT, "index.html").read_text(encoding="utf-8-sig"))
+    page = parser.build()
     style = RUNTIME / "reader.css" if (ROOT.parent / "project.json").is_file() else local(HERE, "reader.css")
     if style.resolve() != style:
         raise ValueError("Reader CSS must be a project file")
     build = {"hash": hashlib.sha256(page.encode("utf-8")).hexdigest()}
+    if parser.parts:
+        build["parts"] = parser.parts
     return {"page": page, "style": css(style.parent, style.read_text(encoding="utf-8-sig")), "build": build}
 
 

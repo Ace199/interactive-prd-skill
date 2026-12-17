@@ -538,7 +538,7 @@ def initialize(root, cfg, seed):
 </head>
 <body><main>{escape(cfg['title'])}</main>
 <script src="../runtime/bridge.js"></script>
-<script>connectPrd()</script></body></html>
+<script>connectPrd({{context: () => ({{page: document.title.trim() || 'page'}})}})</script></body></html>
 ''')
     guidance = safe(root, 'exports/README.md')
     if not guidance.exists():

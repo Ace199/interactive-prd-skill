@@ -56,6 +56,155 @@ class Workflow(unittest.TestCase):
         self.domain.write_text(json.dumps(self.model), encoding='utf8')
         self.cmd(self.runtime / 'pack.py')
 
+    def check_entry(self):
+        html = self.entry.read_text(encoding='utf8')
+        self.assertIn('context: () => ({page:', html)
+        self.assertEqual(html.count('data-prd-build'), 1)
+        self.assertIn('data/prd-versions.js', html)
+        self.assertNotIn('data/prd-versions.js', (self.prd/'prototype/data/prd-pack.js').read_text(encoding='utf8'))
+
+    def edit(self, change):
+        tool = self.runtime/'workspace.py'
+        rows = json.loads(self.cmd(tool, 'dump'))
+        change(rows['records'])
+        file = self.project/'edit.json'
+        file.write_text(json.dumps(rows), encoding='utf8')
+        self.cmd(tool, 'apply', file)
+
+    def test_one_build_script(self):
+        self.entry.parent.mkdir(exist_ok=True)
+        tag = '<script defer src="./data/prd-versions.js" data-prd-build></script>'
+        self.entry.write_text('<html><head>'+tag+'</head><body><button>OK</button></body></html>')
+        self.setup('--attach', self.entry)
+        self.check_entry()
+        self.assertNotIn('原型入口需加载', str(self.review()['issues']))
+
+    def test_finish_refuses_stale_pack_and_untrusted_projection(self):
+        self.records()
+        self.check_entry()
+        self.assertIn('--finish', (self.project/'AGENTS.md').read_text(encoding='utf8'))
+        self.assertEqual(self.review('--finish',code=2)['maintenance']['reader']['counts']['notes'],8)
+        self.entry.write_text(self.entry.read_text(encoding='utf8').replace('编辑记录','变化'),encoding='utf8')
+        before = {f:f.read_bytes() for f in self.prd.rglob('*') if f.is_file()}
+        report = self.review('--finish','--gaps',code=2)
+        self.assertIn('离线包未同步', str(report['issues']))
+        self.assertIsNone(report['maintenance']['reader'])
+        self.assertEqual(before, {f:f.read_bytes() for f in self.prd.rglob('*') if f.is_file()})
+        self.publish()
+        (self.runtime/'project-data.js').write_text('throw Error("must not run")')
+        report = self.review('--finish',code=2)
+        self.assertIn('project-data.js',str(report['issues']))
+        self.assertIsNone(report['maintenance']['reader'])
+
+    def test_local_evidence_and_related_controls(self):
+        self.records()
+        model = self.model
+        model['rules'] = [dict(id=k, title=k, objects=['row'], decision='confirmed', controls=[k],
+                               source='spec', expected='ok', steps=['check']) for k in
+                          ('search','filter','clear','edit','name','status','save','cancel')]
+        self.publish()
+        report = self.review()
+        stages = ('standalone','embedded','return','exception')
+        for rule, row in zip(model['rules'],report['rules']):
+            rule['verification'] = dict(result='pass',actual='ok',evidence='test',fingerprint=row['fingerprint'],
+                                        stages={s:'test '+s for s in stages})
+        model['acceptance'] = {k:dict(result='pass',evidence='test',fingerprint=report['fingerprint']) for k in stages}
+        self.publish()
+        self.assertTrue(self.review('--finish')['ready'])
+        self.edit(lambda d: d['items']['search'].update(purpose='搜索改动'))
+        self.assertEqual(self.review('--finish',code=2)['retest'], ['search'])
+        self.assertEqual(self.review('--object','记录')['retest'], ['search'])
+        single = self.review('--control','name','--finish')
+        self.assertEqual([r['id'] for r in single['rules']],['name'])
+        self.assertEqual(single['stages']['embedded'],'范围实测')
+        self.assertIn('search',self.review('--control','list')['retest'])
+        model['rules'][4]['verification']['stages'].pop('return')
+        self.publish()
+        self.assertIn('缺少本轮实测 · return',self.review('--control','name','--finish',code=2)['issues'])
+        self.edit(lambda d: d['structure']['flows'][0].update(writes=['price']))
+        changed = self.review()['retest']
+        self.assertIn('filter', changed)
+        self.assertIn('search',self.review('--control','filter')['retest'])
+        self.assertEqual(self.review('--rule','filter','--gaps')['retest'], ['filter'])
+        self.cmd(self.runtime/'review.py','--rule','absent',code=1)
+        self.cmd(self.runtime/'review.py','--rule','filter','--control','save',code=1)
+        self.assertNotIn('name', changed)
+
+    def test_scoped_prototype_and_parent_notes(self):
+        self.records()
+        self.model['rules'] = [dict(id=k, objects=['row'], controls=[k], decision='confirmed', source='src',
+                                    steps=['check'], expected='ok') for k in ('search','name','status')]
+        html = self.entry.read_text(encoding='utf8').replace('</head>',
+                '<script defer src="./js/name.js" data-prd-controls="name"></script>'
+                '<link rel="stylesheet" href="./css/search.css" data-prd-controls="search"></head>')
+        self.entry.write_text(html, encoding='utf8')
+        script = self.entry.parent/'js/name.js'
+        sheet = self.entry.parent/'css/search.css'
+        script.write_text('void 1')
+        sheet.write_text('button{color:blue}')
+        self.publish()
+        def signatures():
+            return {r['id']:r['fingerprint'] for r in self.review()['rules']}
+        def changes():
+            return sorted(k for k,v in signatures().items() if start[k]!=v)
+        start = signatures()
+        script.write_text('void 2')
+        self.publish()
+        self.assertEqual(changes(), ['name'])
+        sheet.write_text('button{color:red}')
+        self.publish()
+        self.assertEqual(changes(), ['name','search'])
+        self.entry.write_text(html.replace('编辑记录','修改记录'), encoding='utf8')
+        self.publish()
+        self.assertEqual(changes(), ['name','search','status'])
+        self.edit(lambda d:d['items'].update(form=d['items'].pop('name')))
+        start = signatures()
+        self.assertEqual(self.review('--control','name')['rules'][0]['bindings'][0]['note'],'form')
+        self.edit(lambda d:d['items']['form'].update(rule='新约定'))
+        self.assertEqual(changes(), ['name','status'])
+        self.entry.write_text(html.replace('controls="name"', 'controls="absent"'), encoding='utf8')
+        self.publish()
+        self.assertIn('未知控件',str(self.review()['issues']))
+
+    def test_differences_and_legacy_proof(self):
+        self.records()
+        rule = self.model['rules'][0]
+        review = runpy.run_path(str(self.runtime/'review.py'))
+        legacy = review['fingerprint']([self.review()['fingerprint'],rule])
+        rule['verification'] = dict(result='fail',actual='<script>bad()</script>',evidence='screen', fingerprint=legacy)
+        self.publish()
+        scan = self.project/'scan.json'
+        scan.write_text('[{"id":"save","instances":1}]')
+        report = self.review('--scan',scan,'--gaps')
+        self.assertNotIn('flows',report)
+        diff = report['differences'][0]
+        self.assertEqual(diff['status'],'行为不一致')
+        rows = {b['control']:b for b in diff['bindings']}
+        self.assertEqual(rows['save']['visibility'],'本次画面已见')
+        self.assertEqual(rows['edit']['visibility'],'本次画面未见')
+        self.assertTrue(rows['save']['rule'])
+        text = self.cmd(self.runtime/'review.py','--format','html','--gaps')
+        self.assertIn('行为不一致',text)
+        self.assertIn('&lt;script&gt;bad()',text)
+        self.assertNotIn('<script>bad()',text)
+        rule['verification']['result'] = 'pass'
+        self.publish()
+        self.assertEqual(self.review()['rules'][0]['status'],'已验证')
+        self.edit(lambda d: d['items']['filter'].update(purpose='变更'))
+        self.assertIn('待复测',self.review()['differences'][0]['status'])
+
+    def test_unrelated_object_and_relation(self):
+        self.records()
+        self.model['objects'].append(dict(id='invoice',title='发票'))
+        self.publish()
+        first = self.review()['rules'][0]['fingerprint']
+        self.model['objects'][-1]['title'] = '发票抬头'
+        self.publish()
+        self.assertEqual(first, self.review()['rules'][0]['fingerprint'])
+        self.model['relations'][0]['cardinality'] = '一对一'
+        self.publish()
+        self.assertNotEqual(first, self.review()['rules'][0]['fingerprint'])
+
     def test_plan_and_empty(self):
         (self.project/'需求.md').write_text('# 原文\n## 交互', encoding='utf8')
         (self.project/'界面.pen').touch()
@@ -66,6 +215,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual({s['kind'] for s in plan['candidates']},{'画板','原型','资料'})
         self.assertFalse(self.entry.exists())
         self.setup()
+        self.check_entry()
         report = self.review('--strict', code=2)
         self.assertIn('缺少控件', report['issues'])
         self.assertFalse(report['ready'])
@@ -79,10 +229,12 @@ class Workflow(unittest.TestCase):
         html = '<html><head><link rel="stylesheet" href="style.css"></head><body><button id="add">Add</button></body></html>'
         page.write_text(html)
         self.setup('--attach', page)
+        self.check_entry()
         self.assertEqual(page.read_text(),html)
         self.assertIn('color: blue', self.entry.read_text(encoding='utf8'))
         self.assertIn('data-prd="add"',self.entry.read_text(encoding='utf8'))
         self.assertFalse(self.review()['ready'])
+        self.assertIn('尚未映射', str(self.review('--control','add','--finish',code=2)['issues']))
         self.cmd(self.runtime/'workspace.py','portable')
 
     def test_standard_backup(self):
@@ -157,6 +309,8 @@ class Workflow(unittest.TestCase):
         self.assertNotEqual(self.review('--version','0.1')['rules'][0]['expected'],'后续决定')
         self.assertEqual(self.review()['rules'][0]['expected'],'后续决定')
         self.cmd(self.runtime/'review.py','--version','unknown',code=1)
+        self.cmd(self.runtime/'review.py','--version','0.1','--finish',code=1)
+        self.cmd(self.runtime/'review.py','--version','0.1','--scan',self.domain,code=1)
 
 
 if __name__ == '__main__':

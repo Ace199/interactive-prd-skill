@@ -1,6 +1,6 @@
 # Interactive PRD Skill · 交互式需求文档
 
-把可以操作的 HTML 原型、控件说明、数据流和验收条件放在同一页。试用原型时选中控件或框选区域，把引用复制给 Codex 等 Agent，沿相关页面一起核对需求。对话在原来的 Agent 中进行。
+把可以操作的 HTML 原型、控件说明、数据流和验收条件放在同一页。操作原型时，右侧同步显示对应控件的说明。点「完整 PRD」可单独阅读和搜索当前需求。选中控件或框选区域，把引用复制给 Codex 等 Agent，沿相关页面一起核对需求。对话在原来的 Agent 中进行。
 
 | 什么时候用 | Skill | 可以这样说 |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ python -I -B -X utf8 install.py --dest "D:/Projects/Sample/prd/.agents/skills" -
 
 `plan` 会查找本地资料。用户确认目录与画板后，可从文字需求提炼样例，选择 `--records` 生成列表、组合筛选和编辑弹窗。已有静态页面可选择 `--attach` 保留原件并接入。详见[接入方式](interactive-prd-init/SKILL.md#选择接入方式)。项目日志记录首轮范围，模板不会替用户确认业务规则。
 
-维护时用[对象关系与验收](interactive-prd/README.md#按业务对象核对交付)反查页面、操作、数据流和未决问题。在项目的 `prd` 中运行 `python -I -B -X utf8 runtime/review.py --strict` 检查交付缺口，也可使用本机阅读页的「业务对象」。可按对象、控件和已归档版本导出 Markdown、JSON 或可离线筛选的 HTML。
+维护时用[对象关系与验收](interactive-prd/README.md#按业务对象核对交付)反查页面、操作、数据流和未决问题。在项目的 `prd` 中运行 `python -I -B -X utf8 runtime/review.py --finish --gaps` 一次检查资料、离线包、阅读器和验收缺口。加 `--control save` 或 `--object record` 可限定业务验收范围，也可使用本机阅读页的「业务对象」。可按对象、控件和已归档版本导出 Markdown、JSON 或可离线筛选的 HTML。
 
 在「导出文档」中选择 PRD 或 Spec，点「复制给 Agent」交给 Codex 生成文件，或直接下载 Markdown 或 ZIP。也可以[继续评审、整理规格或拆任务](interactive-prd/README.md#导出后交给-agent)。Matt Pocock 的 Skills 可按需选用，普通导出无需安装扩展。
 
@@ -33,7 +33,7 @@ python -I -B -X utf8 install.py --dest "D:/Projects/Sample/prd/.agents/skills" -
 - 双击项目的 `prd/prd.html` 可离线查看。页面与本机草稿不需要联网。
 - 要保存到项目，运行 `prd/启动交互式PRD.cmd` 或从项目的 `prd` 目录运行 `python -I -B -X utf8 runtime/harness.py`。主库在 `requirements/prd.sqlite`。使用项目独立的编号和示例数据。
 - 迁移前保存并停止写入，复制整个 `prd` 目录。若外部另有设计稿、规则文件或原始需求，请单独保留。已初始化的项目不用再次初始化。
-- 初始化脚本负责创建工作区。页面制作、控件绑定、画板同步和真实交互验收仍需 Agent 完成。可选的控件关系查询使用 Node.js 18.3+。
+- 初始化脚本负责创建工作区。页面制作、控件绑定、画板同步和真实交互验收仍需 Agent 完成。统一检查和控件关系查询使用 Node.js 18.3+。没有 Node.js 时可用 `review.py --strict` 核对资料和证据，需注明阅读器校验未执行。
 
 <a id="runtime"></a>
 

@@ -107,8 +107,8 @@ def handoff(args, *, local=False):
 {line}
 - [交互式 PRD]({prefix}prd.html) · [独立原型]({prefix}prototype/index.html) · [项目决定索引]({prefix}decisions/index.json)。离线阅读可直接打开，保存到项目用 `{prefix}启动交互式PRD.cmd` 或 `python -I -B -X utf8 {prefix}runtime/harness.py`。
 - 本项目的 PRD 主库是 `{prefix}requirements/prd.sqlite`。使用本项目的 `{prefix}runtime/workspace.py` 维护资料，保留基线和版本。业务数据使用示例，禁止把其他项目或正式业务库当作需求库。
-- 在{location}运行 `python -I -B -X utf8 runtime/review.py --strict` 检查缺口。按项目实际决定维护 `{prefix}decisions/domain.json`，草稿不可自动确认。画板工具不可用时先重试，再提醒用户打开对应文件或重连。
-- 评审时只分析。明确要求修改后，同步原型、说明、控件关系、依据和项目日志。在{location}运行 `python -I -B -X utf8 runtime/pack.py` 和 `python -I -B -X utf8 runtime/workspace.py check`，验证实际操作与控件逻辑。用户主动新建版本才重新计数。
+- 在{location}运行 `python -I -B -X utf8 runtime/review.py --finish --gaps` 检查交付缺口。旧项目不支持时运行原有的 review.py --strict。按项目实际决定维护 `{prefix}decisions/domain.json`，草稿不可自动确认。画板工具不可用时先重试，再提醒用户打开对应文件或重连。
+- 评审时只分析。明确要求修改后，同步原型、说明、控件关系、依据和项目日志。在{location}运行 `python -I -B -X utf8 runtime/pack.py`，验证实际操作与控件逻辑，再检查交付缺口。用户主动新建版本才重新计数。
 {END}"""
 
 
