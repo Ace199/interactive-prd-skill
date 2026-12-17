@@ -43,23 +43,12 @@ window.installPrdVersions = function installPrdVersions(options) {
     </section>
     <form id="versionForm" hidden>
       <p id="closingSummary"></p>
-      <label>新版本号<input id="nextVersion" maxlength="32" autocomplete="off" required /></label>
-      <label>本版决定与原因 <small>选填，随当前版归档</small>
-        <textarea id="versionNote" maxlength="1200" rows="3" placeholder="例如，保留右键入口，去掉重复的底部按钮。"></textarea>
-      </label>
-      <label id="decisionWhen" hidden>决定时间 <small>留空使用创建版本的时间</small>
-        <input type="datetime-local" id="decisionTime" />
-      </label>
-      <label class="snapshotChoice"><input type="checkbox" id="keepSnapshot" /> 保存本版可交互原型快照</label>
-      <small id="snapshotHelp">快照保存在当前浏览器。JSON 备份包含版本记录，快照需单独下载。</small>
+      <label>新版本号<input id="nextVersion" aria-describedby="closingSummary" maxlength="32" autocomplete="off" required /></label>
       <div class="end"><button type="button" id="cancelVersion">取消</button>
         <button type="submit" id="createVersion" class="primary">创建版本</button></div>
     </form>
     <p id="versionError" role="alert" hidden></p>`;
   document.body.append(dialog);
-  if (project) $('snapshotHelp').textContent = project.online ?
-    '创建后自动写入项目。快照随 versions 文件夹一起迁移。' :
-    '离线改动只保存在本机。请导出 JSON 并在本机服务中导入，或直接使用本机服务新建版本。';
   const versionButton = $('version');
   versionButton.hidden = false;
   $('newVersion').hidden = embedded;
@@ -86,7 +75,7 @@ window.installPrdVersions = function installPrdVersions(options) {
     const seen = new Set(base.seen);
     const logs = build.entries.filter(e => !seen.has(e.signature)).map(e => ({title:e.key.split('/').pop().replace(/\.md$/,''),summary:e.summary,time:e.time,detail:e.key}));
     if (!logs.length && base.hash !== build.hash) {
-      logs.push({title:'原型文件已更新',summary:'没有对应的新日志，请在新建版本时补充决定。',time:'',detail:''});
+      logs.push({title:'原型文件已更新',summary:'未找到对应的开发日志，请核对本轮改动。',time:'',detail:''});
     }
     return logs;
   }
@@ -184,13 +173,9 @@ window.installPrdVersions = function installPrdVersions(options) {
     dialog.scrollTop = 0;
     if (!on) return;
     $('closingSummary').textContent = '将 ' + label(current.name) + '（' + total(current) +
-      '）存入历史版本。新版本沿用当前原型和 PRD，改动从 0 项开始。';
+      '）归档。新版沿用原型和 PRD，计数归零。' +
+      (project?.online ? '' : '离线创建的版本仅保存在当前浏览器。');
     $('nextVersion').value = suggest();
-    $('versionNote').value = '';
-    $('decisionTime').value = '';
-    $('decisionWhen').hidden = true;
-    $('keepSnapshot').checked = !!book.pack;
-    $('keepSnapshot').disabled = !book.pack;
     $('nextVersion').focus();
     $('nextVersion').select();
   }
@@ -207,7 +192,7 @@ window.installPrdVersions = function installPrdVersions(options) {
     const history = $('versionHistory');
     history.replaceChildren();
     $('historyCount').textContent = state.editions.length;
-    if (!state.editions.length) history.append(element('p','新建版本后，上一版的改动和决定会保留在这里。'));
+    if (!state.editions.length) history.append(element('p','新建版本后，可在这里查看上一版的改动。'));
     for (const row of [...state.editions].reverse()) {
       const item = document.createElement('details');
       item.className = 'edition';
@@ -244,7 +229,6 @@ window.installPrdVersions = function installPrdVersions(options) {
   versionButton.onclick = () => open();
   $('closeVersions').onclick = () => dialog.close();
   $('newVersion').onclick = () => form(true);
-  $('versionNote').oninput = () => { $('decisionWhen').hidden = !$('versionNote').value.trim(); };
   $('cancelVersion').onclick = () => form(false);
   dialog.oncancel = e => { if (saving) e.preventDefault(); };
   $('versionForm').onsubmit = async event => {
@@ -252,20 +236,15 @@ window.installPrdVersions = function installPrdVersions(options) {
     if (saving || embedded) return;
     const next = $('nextVersion').value.trim();
     if (!next || used(next)) return error('请填写尚未使用的新版本号。');
-    const row = {...current,next,note:$('versionNote').value.trim(),time:new Date().toISOString()};
-    if (row.note) {
-      const chosen = $('decisionTime').value;
-      if (chosen && new Date(chosen) > new Date(row.time)) return error('决定时间不能晚于当前时间。');
-      row.decidedAt = chosen ? new Date(chosen).toISOString() : row.time;
-    }
-    const keep = $('keepSnapshot').checked;
+    // Keep the existing archive format. Older editions can still contain a decision.
+    const row = {...current,next,note:'',time:new Date().toISOString()};
     error();
     saving = true;
     $('closeVersions').disabled = true;
     for (const input of event.target.elements) input.disabled = true;
     $('createVersion').textContent = '正在保存…';
     try {
-      if (keep) {
+      if (book.pack) {
         const file = await snapshot();
         const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),n => n.toString(16).padStart(2,'0')).join('');
         if (project?.online) row.page = await file.text();
@@ -279,12 +258,11 @@ window.installPrdVersions = function installPrdVersions(options) {
       notify('已归档 ' + label(row.name) + '，当前版本 ' + label(next) + ' · 0 项改动');
     } catch (err) {
       if (row.snapshot && !project?.online) archiveFile('delete',row.snapshot).catch(() => {});
-      error(err.message || '未保存版本，当前改动仍保留。');
+      error(err?.message || '未保存版本，当前改动仍保留。');
     } finally {
       saving = false;
       $('closeVersions').disabled = false;
       for (const input of $('versionForm').elements) input.disabled = false;
-      $('keepSnapshot').disabled = !book.pack;
       $('createVersion').textContent = '创建版本';
     }
   };

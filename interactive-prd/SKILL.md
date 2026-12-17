@@ -209,7 +209,7 @@ const controlSpec = project.exportBundle({
 - `listControls({ parentId, query, status })` 省略父级时查全部，指定父级只查直接子控件。`getControl(id)` 核对祖先、子级、说明、来源、交互和上下游。`getStructure()` 读取三张结构表，`locate({ id })` 请求在当前原型定位。目标实例未显示时先进入相应页面。
 - 开发者写入前读取 `project.revision`，作为 `expectedRevision` 传入。`saveNote({ controlId, patch, status, expectedRevision })` 只接收五项说明字段的补丁。`updateStructure({ controls, interactions, flows, expectedRevision })` 提交完整结构，先保留其他模块。遇到 `CONFLICT` 重新读取并核对差异，避免覆盖其他窗口的更新。`stored` 仅指浏览器草稿。服务页还需 `await project.saveProject()`，确认写入 SQLite。
 - `id + version` 区分项目和交付版本，`revision` 标识同一份本地资料的修订。schema 2 同时保存说明、结构及对应基线。恢复同项目同版本的 schema 1 时核对旧编号和新增控件。`getHistory()` 查看近期记录，`diff()` 查看相对基线的字段前后值、结构变化及受影响控件。`currentVersion` 和 `getVersions()` 对应用户创建的原型版本与历史。只在用户主动「新建版本」时归档本轮并从零计数。保存、刷新、打包和导出都不升版。旧接口 `markBaseline` 只改比较起点，不用于新建版本或消除待核对标记。
-- 归档前先读自动提取的改动，区分控件修改、日志更新时间、决定时间和归档时间。用户未提供决定理由时不代写。可交互快照来自当时的离线包，服务页写入项目 versions 目录，双击页临时存放在原浏览器 IndexedDB。JSON 包含历史文档、控件图、基线和决定记录。导入将替换当前历史。已落盘的快照需随项目目录一并拷贝。验证取消、存储失败、跨窗口冲突、刷新后保留及历史版快照离线打开。
+- 用户新建版本时只确认版本号。决定与原因随需求记入项目日志，分版时不重复询问或补写。保留旧版已有的决定和时间。创建成功后归档当前版本并重置改动计数，取消或失败时保留原基线。有原型包时自动保存可交互快照，服务页写入项目 versions 目录，双击页临时存放在原浏览器 IndexedDB。JSON 包含历史文档、控件图、基线和决定记录。导入将替换当前历史。已落盘的快照需随项目目录一并拷贝。验证取消、存储失败、跨窗口冲突、刷新后保留及历史版快照离线打开。
 - 从「导出文档」选择当前或历史版本。阅读页默认导出改动条目，可手动切到完整文档。从历史记录直接导出时预选该版全文。传 `version` 给 `exportBundle` 时使用已保存的原型版本号，省略时使用当前版。核对当时的说明、控件关系、基线、决定与时间，不能混入后续修改。开发者通过 `exportBundle` 明确指定 `scope: 'diff'` 获取增量，`scope: 'all'` 按需生成完整文档。`format: 'PRD'` 聚焦目的、规则、边界和验收，`format: 'Spec'` 补充界面反馈与数据读写。`split: 'single'` 返回单份 Markdown，`'module'` 按根模块、`'control'` 按控件拆成含目录索引的 ZIP。指定 `controlId` 可限定范围，`includeChildren: true` 包含子树。返回 `{ content, name, mime }`，无可导出条目时处理 `EMPTY`，不要自动改为导出全文。
 
 ## 验收与交接
