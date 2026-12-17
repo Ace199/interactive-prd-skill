@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 HERE = Path(__file__).resolve().parent
 if 'PROJECT_ROOT' in globals():
-    ROOT = PROJECT_ROOT / 'prototype'
+    ROOT = globals().get('PROTOTYPE_ROOT', PROJECT_ROOT / 'prototype')
 elif HERE.name == 'runtime':
     ROOT = HERE.parent / 'prototype'
 else:

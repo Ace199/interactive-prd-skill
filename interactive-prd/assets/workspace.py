@@ -21,7 +21,7 @@ DEFAULT = HERE.parent if HERE.name == 'runtime' else next(
 DATABASE = 'requirements/prd.sqlite'
 ASSETS = ('reader.css', 'bridge.js', 'controls.js', 'inspector.js', 'bundle.js', 'regions.js',
           'versions.js', 'project-store.js', 'reader.js', 'workspace.py', 'pack.py', 'harness.py', 'check.mjs',
-          'portable.py', 'version.json')
+          'portable.py', 'version.json', 'review.py')
 releases = runpy.run_path(str(HERE / 'portable.py'))
 GRAPH = ('controls', 'interactions', 'flows')
 SCHEMA = """
@@ -294,9 +294,11 @@ def snapshot_ids(data):
     return {e['snapshot'] for e in data['editions'] if e.get('snapshot')}
 
 
-def reader_data(cfg, data):
+def reader_data(cfg, data, root=None):
     info = dict(etag=digest(cfg, data), snapshots=sorted(snapshot_ids(data)))
     book = {k: cfg[k] for k in ('title', 'ratio', 'footer', 'viewLabels', 'legacyControlIds') if k in cfg}
+    if root is not None and (root / 'runtime/review.py').is_file() and (root / 'decisions/domain.json').is_file():
+        book['domain'] = runpy.run_path(str(HERE / 'review.py'))['load_model'](root, data['id'])
     book.update(src='./prototype/index.html', pack='./prototype/data/prd-pack.js', **data)
     return 'window.PRD_WORKSPACE=' + encode(info) + ';\nwindow.PRD_DATA=' + encode(book) + ';\n'
 
@@ -311,7 +313,7 @@ def projections(root, cfg, data):
                                               decisions=decisions))
     yield 'versions/history.json', pretty(dict(current=data['editions'][-1]['next'] if data['editions']
                                                else cfg['version'], editions=data['editions']))
-    yield 'runtime/project-data.js', reader_data(cfg, data)
+    yield 'runtime/project-data.js', reader_data(cfg, data, root)
 
 
 def connect(root):
@@ -430,13 +432,14 @@ def change_runtime(root, archive=None):
         if target == state['current'] and manifest.is_file():
             return dict(portable(root), changed=False)
     names = MANAGED + [MANIFEST]
-    previous = {name: safe(root, name).read_bytes() for name in names + PACKS
+    restored_files = names + PACKS + ['runtime/project-data.js']
+    previous = {name: safe(root, name).read_bytes() for name in restored_files
                 if safe(root, name).is_file()}
     if archive is not None:
         with ZipFile(archive) as saved:
             files = saved.namelist()
             require(set(files) <= set(names) and len(files) == len(set(files))
-                    and set(names) - {MANIFEST, 'runtime/version.json', 'runtime/portable.py'} <= set(files)
+                    and set(names) - {MANIFEST, 'runtime/version.json', 'runtime/portable.py', 'runtime/review.py'} <= set(files)
                     and sum(f.file_size for f in saved.infolist()) < 32 * 1024 * 1024, '无效的基座备份')
             require(saved.comment == ('interactive-prd/' + read_json(root / 'project.json')['id']).encode(),
                     '备份属于其他项目')
@@ -462,12 +465,17 @@ def change_runtime(root, archive=None):
         else:
             replace(restored, names)
         runpy.run_path(str(HERE / 'pack.py'), init_globals={'PROJECT_ROOT': root})['publish']()
-        if manifest.exists():
+        # Rollback to a pre-review reader also restores its original projection format.
+        with closing(connect(root)) as db:
+            write(safe(root, 'runtime/project-data.js'), reader_data(read_json(root / 'project.json'), load(db), root))
+        if manifest.exists() and (root / 'runtime/review.py').is_file():
             portable(root)
         else:
+            if manifest.exists():
+                require(hashes(root) == read_json(manifest), '基座备份校验失败')
             transaction(root, check=True)
     except BaseException:
-        replace(previous, names + PACKS)
+        replace(previous, restored_files)
         raise
     return dict(changed=True, backup=str(backup), previous=state['current'],
                 current=releases['status'](root)['current'])

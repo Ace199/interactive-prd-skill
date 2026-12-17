@@ -109,3 +109,47 @@ Codex 改完原型文件，点「刷新原型」即可在左侧重新操作，�
 ---
 
 [查看 Skill 的工作方法与接入说明](SKILL.md)
+
+## 按业务对象核对交付
+
+每个项目的 `decisions/domain.json` 单独维护对象关系和决定。SQLite 仍是控件、说明和版本的主库。当前对象资料是一份可审阅的项目文件，进入新版本时会随当时的说明存入归档文档。变更业务规则时，分别更新 SQLite 中的控件说明与这里的验收预期，核对两边表述。工具不会自动将一方的文字写进另一方。若尚无对象模型，先根据真实需求整理一个业务范围。命令会报告缺口，保留原资料。
+
+以下是示例结构。对象用稳定编号，`aliases` 用于与数据流字段精确匹配。`controls` 是说明库中的控件编号。`terms` 用来提示哪些措辞需要人工核对。`writes` 只列本规则确实需要写入的字段。
+
+```json
+{
+  "project": "sample",
+  "objects": [
+    {"id":"record","title":"记录","fields":["名称","状态"],"controls":["list","save"],"aliases":["rows"],"permissions":"当前示例身份可编辑","lifecycle":"修改后立即反映在列表"},
+    {"id":"filter","title":"筛选条件","controls":["filter","clear"],"aliases":["query"]}
+  ],
+  "relations": [
+    {"id":"matches","from":"filter","to":"record","title":"筛选命中","cardinality":"一对多"}
+  ],
+  "rules": [
+    {"id":"save-row","title":"保存记录","decision":"pending","objects":["record","filter"],"controls":["save","filter"],"source":"需求第 2 节","steps":["选择状态","编辑记录后保存"],"expected":"重新按当前条件筛选","writes":["rows"]}
+  ]
+}
+```
+
+每次改完对象资料，在工作区重新运行 `python -I -B -X utf8 runtime/pack.py` 并重开阅读页。服务页顶部的「业务对象」展示当前已保存的范围，点击对象筛选。导出独立 HTML 后也可离线筛选。
+
+```powershell
+python -I -B -X utf8 runtime/review.py --object record
+python -I -B -X utf8 runtime/review.py --control save --format json
+python -I -B -X utf8 runtime/review.py --format html --out exports/review.html
+python -I -B -X utf8 runtime/review.py --version 0.1 --object record --out exports/record-v01.md
+python -I -B -X utf8 runtime/review.py --strict
+```
+
+`--object` 接受准确的编号、名称或唯一别名。输出关联对象网络、直接相关的决定和数据流。反查用 `--control`。在原型帧里用 `window.connectPrd.scanBindings()` 采集实测画面的编号和实例数，保存 JSON 数组并传给 `--scan 文件名`，能补查动态生成的未登记操作。不要把某个画面尚未显示的控件自动判作多余。历史报告只使用归档时的对象、说明和规则，不接受本轮扫描。旧版无资料时明确报错。输出路径必须是新文件。
+
+### 验收证据
+
+1. 用 `--format json` 取得本轮证据对应的 `fingerprint`。只有得到决定依据才把 `decision` 从 `pending` 改为 `confirmed`。其中 `steps` 写可复现步骤，`expected` 写可观察结果。
+2. 实际执行后在对应规则里补 `verification`，包含该规则的 `fingerprint`、`result`（`pass` 或 `fail`）、`actual` 和 `evidence`（测试记录、时间、身份或证据文件位置）。检查会列出预期与观察差异。无实测时留空，不得为通过检查伪造记录。
+3. 在模型顶层 `acceptance` 下分别记录 `standalone` 独立页、`embedded` 嵌入页、`return` 返回路径、`exception` 取消或异常。每项包含报告顶层 `fingerprint`、`result` 和 `evidence`。原型包或登记资料改变后，重新验证。缺少历史快照时不推测旧行为。
+4. 在画板需要持续维护时，顶层 `boards` 数组按控件登记 `id`、`tool`（Pencil 或 Figma）、`file`、`node`、`label`、`controls`。用已连接的工具读取对应节点，再在该项 `verification` 记录该映射的 `fingerprint`、实际 `node`、实际 `label` 和 `evidence`。节点文字核对只证明对应节点及文字，布局、状态和实际交互需另行核对。
+5. 重新打包，运行 `--strict`。通过返回 0，输入或结构错误返回 1，存在未解决项返回 2。普通报告允许带缺口导出。结论仅覆盖登记范围。仍需独立判断业务设计、权限、安全和正式开发条件。
+
+检查与导出不调整对比基线，不代替用户确认决定。历史版本必须由用户在界面主动创建。

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>记录</title>
+<script defer src="./data/prd-versions.js" data-prd-build></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6f8;color:#182938;font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+main{width:min(960px,92%);margin:6vh auto}h1{font-size:25px;letter-spacing:.02em}h2{font-size:19px;margin-top:0}
+section,dialog{background:white;border:1px solid #dce4e9;border-radius:12px;box-shadow:0 4px 16px #10203a06}
+header,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:18px}
+input,button,select{padding:9px 14px;border:1px solid #ccd8df;border-radius:7px;background:white;color:inherit;font:inherit}
+input{min-width:90px;flex:1}button{cursor:pointer;color:#14634f;font-weight:600}button:hover{background:#ebf5f3}
+button.primary{background:#126451;color:white;border-color:#126451}
+table{border-collapse:collapse;width:100%;text-align:left;table-layout:fixed}th,td{border-block:1px solid #e4eaed;padding:14px 20px;overflow-wrap:anywhere}
+th{font-size:13px;font-weight:500;color:#596f80;background:#f7f9fa}td:nth-child(2){color:#196450}
+th:last-child,td:last-child{text-align:right;width:110px}
+footer{justify-content:flex-end;color:#587187;font-size:14px}
+dialog{color:inherit;width:min(420px,95%);padding:24px}dialog::backdrop{background:#162c3e55}
+dialog input,dialog select{width:100%;margin:7px 0 14px}
+dialog footer{padding:10px 0 0}
+</style></head>
+<body>
+<main data-prd="records"><h1></h1><section>
+<header><input type="search" data-prd="search" placeholder="搜索名称" aria-label="搜索名称">
+<select data-prd="filter" aria-label="筛选状态"><option value="">全部状态</option></select>
+<button data-prd="clear">清空</button></header>
+<table data-prd="list" aria-label="记录列表"><thead><tr><th>名称</th><th>状态</th><th>操作</th></tr></thead><tbody></tbody></table>
+<footer aria-live="polite" id="count"></footer>
+</section></main>
+<dialog data-prd="form" aria-labelledby="editTitle"><form>
+<h2 id="editTitle">编辑记录</h2>
+<label>名称<input required maxlength="96" data-prd="name"></label>
+<label>状态<select data-prd="status"></select></label>
+<footer><button type="button" data-prd="cancel">取消</button><button class="primary" data-prd="save">保存</button></footer>
+</form></dialog>
+<script src="../runtime/bridge.js"></script>
+<script>
+connectPrd();
+const {title, rows, states} = __RECORDS__;
+const get = id => document.querySelector('[data-prd="'+id+'"]');
+const modal = document.querySelector('dialog');
+document.title = document.querySelector('h1').textContent = title;
+for (const state of states) for (const id of ['status','filter']) get(id).add(new Option(state,state));
+let active;
+function edit(row) {
+  active = row;
+  get('name').value = row.name;
+  get('name').setCustomValidity('');
+  get('status').value = row.status;
+  modal.showModal();
+}
+function render() {
+  const list = document.querySelector('tbody');
+  list.replaceChildren();
+  const query = get('search').value.toLowerCase().trim();
+  const state = get('filter').value;
+  const shown = rows.filter(row => row.name.toLowerCase().includes(query) && (!state || state === row.status));
+  for (const row of shown) {
+    const line = list.insertRow();
+    line.insertCell().textContent = row.name;
+    line.insertCell().textContent = row.status;
+    const open = document.createElement('button');
+    open.textContent = '编辑';
+    open.dataset.prd = 'edit';
+    open.setAttribute('aria-label', '编辑 · 第'+(rows.indexOf(row)+1)+'条 · '+row.name);
+    open.onclick = () => edit(row);
+    line.insertCell().append(open);
+  }
+  if (!shown.length) {
+    const cell = list.insertRow().insertCell();
+    cell.colSpan = 3;
+    cell.textContent = '无匹配记录，试试清空筛选条件。';
+  }
+  document.querySelector('#count').textContent = '显示 ' + shown.length + ' / ' + rows.length + ' 条 · 示例修改仅本次有效';
+}
+get('search').oninput = render;
+get('filter').onchange = render;
+get('clear').onclick = () => { get('search').value = get('filter').value = ''; render(); };
+get('cancel').onclick = () => modal.close();
+get('name').oninput = e => e.target.setCustomValidity(e.target.value.trim() ? '' : '请填写名称');
+document.querySelector('form').onsubmit = event => {
+  event.preventDefault();
+  active.name = get('name').value.trim();
+  active.status = get('status').value;
+  modal.close();
+  render();
+};
+render();
+</script></body></html>

@@ -52,6 +52,13 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == "/":
             path = "/prd.html"
+        if path == '/review':
+            report = runpy.run_path(str(HERE / 'review.py'))
+            try:
+                result = report['assess'](ROOT, ws)
+                return self.reply(200, report['render'](result, 'html').encode(), MIME['.html'])
+            except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as err:
+                return self.reply(422, ('无法核对对象资料 · ' + str(err)).encode())
         if path == '/api/runtime':
             return self.reply(200, ws['encode'](ws['releases']['status'](ROOT, online=True)).encode(), JSON)
         if path == '/runtime/project-data.js':
@@ -60,7 +67,7 @@ class Handler(BaseHTTPRequestHandler):
                 data = ws['load'](db)
                 cfg = ws['read_json'](ROOT / 'project.json')
                 ws['validate'](data, cfg)
-                script = ws['reader_data'](cfg, data)
+                script = ws['reader_data'](cfg, data, ROOT)
             return self.reply(200, script.encode(), MIME['.js'])
         log = unquote(path)
         if re.fullmatch(r'/prototype/doc/开发日志/\d{4}-\d\d-\d\d/[\w-]+\.md', log):

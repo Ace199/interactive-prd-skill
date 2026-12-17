@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 BASE = Path(__file__).resolve().parent.parent / "interactive-prd" / "assets" / "workspace.py"
+ADAPTER = runpy.run_path(str(Path(__file__).with_name("onboarding.py")))
 BEGIN = "<!-- interactive-prd:begin -->"
 END = "<!-- interactive-prd:end -->"
 DESIGNS = {
@@ -106,6 +107,7 @@ def handoff(args, *, local=False):
 {line}
 - [交互式 PRD]({prefix}prd.html) · [独立原型]({prefix}prototype/index.html) · [项目决定索引]({prefix}decisions/index.json)。离线阅读可直接打开，保存到项目用 `{prefix}启动交互式PRD.cmd` 或 `python -I -B -X utf8 {prefix}runtime/harness.py`。
 - 本项目的 PRD 主库是 `{prefix}requirements/prd.sqlite`。使用本项目的 `{prefix}runtime/workspace.py` 维护资料，保留基线和版本。业务数据使用示例，禁止把其他项目或正式业务库当作需求库。
+- 在{location}运行 `python -I -B -X utf8 runtime/review.py --strict` 检查缺口。按项目实际决定维护 `{prefix}decisions/domain.json`，草稿不可自动确认。画板工具不可用时先重试，再提醒用户打开对应文件或重连。
 - 评审时只分析。明确要求修改后，同步原型、说明、控件关系、依据和项目日志。在{location}运行 `python -I -B -X utf8 runtime/pack.py` 和 `python -I -B -X utf8 runtime/workspace.py check`，验证实际操作与控件逻辑。用户主动新建版本才重新计数。
 {END}"""
 
@@ -173,10 +175,16 @@ def main():
             cmd.add_argument("--title", required=True)
             cmd.add_argument("--seed", type=Path)
             cmd.add_argument("--objects")
+            adapter = cmd.add_mutually_exclusive_group()
+            adapter.add_argument("--records", type=Path, help="经核对的状态及记录样例 JSON")
+            adapter.add_argument("--attach", type=Path, help="待接入的静态 HTML 文件")
     args = parser.parse_args()
     project = args.project.resolve()
     plan = inspect(project)
     if args.action == "plan":
+        plan.update(ADAPTER["discover"](project))
+        plan["createsLog"] = (plan["mode"] in ("新建", "接入已有页面") and
+                              not (Path(plan["workspace"]) / "prototype/doc/开发日志/每日需求改动记录.md").exists())
         print(json.dumps(plan, ensure_ascii=False, indent=2))
         return
     rules, root = Path(plan["rules"]), Path(plan["workspace"])
@@ -194,11 +202,21 @@ def main():
         raise ValueError("同级 interactive-prd/assets 基座不完整，请一起安装两个 Skill。")
     command = [sys.executable, "-I", "-B", "-X", "utf8", str(BASE)]
     if args.action == "init":
+        if args.seed:
+            supplied = json.loads(args.seed.read_text(encoding="utf-8-sig"))
+            if not isinstance(supplied,dict) or supplied.get("id") != args.id or not supplied.get("version"):
+                raise ValueError("初始资料必须与项目编号一致且指定版本")
+            if any(supplied.get(k) for k in ("editions","base","history","revision","activities")):
+                raise ValueError("已有历史资料请按恢复流程处理")
+            ws = runpy.run_path(str(BASE))
+            ws['validate_graph'](supplied.get('structure',dict(controls=[],interactions=[],flows=[])))
+            ws['validate_notes'](supplied.get('items',{}))
         if root == project:
             raise ValueError("已有 PRD 工作区，请勿重复初始化。")
         if plan["mode"] not in ("新建", "接入已有页面"):
             raise ValueError("已有 PRD 资料或接入标记。先核对工作区，禁止重新初始化。")
-        if plan["keepEntry"]:
+        prepared = ADAPTER["prepare"](args, root, BASE)
+        if plan["keepEntry"] and not prepared:
             # The shared installer packs after writing SQLite. Detect incompatible old pages first.
             pack = runpy.run_path(str(BASE.with_name("pack.py")), init_globals={"PROJECT_ROOT": root})
             html = Path(plan["prototype"]).read_text(encoding="utf-8-sig")
@@ -209,13 +227,20 @@ def main():
                 if exc.filename != str(root / "runtime/bridge.js"):
                     raise
         command += ["init", str(project), "--id", args.id, "--title", args.title]
-        if args.seed:
-            command += ["--seed", str(args.seed.resolve())]
         if args.objects:
+            groups = json.loads(args.objects)
+            if not isinstance(groups, dict) or any(not re.fullmatch("[a-z][a-z0-9-]{0,49}", k)
+                    or not isinstance(v, list) or any(not isinstance(pref, str) for pref in v)
+                    for k, v in groups.items()):
+                raise ValueError("对象分组格式不正确")
             command += ["--objects", args.objects]
+
+        def execute(seed):
+            subprocess.run(command + (["--seed", str(seed.resolve())] if seed else []), check=True)
+
+        ADAPTER["init_files"](root, args, prepared, publish, execute)
     else:
-        command += ["--root", str(root), "check"]
-    subprocess.run(command, check=True)
+        subprocess.run(command + ["--root", str(root), "check"], check=True)
     publish(rules, before, updated)
     print(f"项目规则已核对 {rules}")
 
@@ -223,5 +248,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as exc:
         sys.exit(str(exc))

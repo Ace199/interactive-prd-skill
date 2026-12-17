@@ -12,7 +12,7 @@ BASE = ROOT / 'interactive-prd/assets'
 def files():
     assets = runpy.run_path(str(BASE / 'workspace.py'))['ASSETS']
     return [ROOT / folder / file for folder, names in (
-        ('interactive-prd-init', ['SKILL.md', 'setup_prd.py']),
+        ('interactive-prd-init', ['SKILL.md', 'setup_prd.py', 'onboarding.py', 'records.html']),
         ('interactive-prd', ['SKILL.md', 'README.md', *('assets/' + name for name in assets)]))
             for file in names]
 

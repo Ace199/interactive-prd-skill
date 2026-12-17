@@ -20,6 +20,12 @@ python -I -B -X utf8 install.py --dest "D:/Projects/Sample/prd/.agents/skills" -
 
 所有项目共用时，把目标改成用户目录下的 `.agents/skills`。同一环境选择一个范围，避免出现两套同名 Skill。也可直接让 Agent 读取本仓库内对应的 `SKILL.md`。已有安装存在差异时默认停止，确认备份后加 `--update` 更新工具。此操作保留项目自己的运行文件。
 
+## 从需求到交付
+
+`plan` 会查找本地资料。用户确认目录与画板后，可从文字需求提炼样例，选择 `--records` 生成列表、组合筛选和编辑弹窗。已有静态页面可选择 `--attach` 保留原件并接入。详见[接入方式](interactive-prd-init/SKILL.md#选择接入方式)。项目日志记录首轮范围，模板不会替用户确认业务规则。
+
+维护时用[对象关系与验收](interactive-prd/README.md#按业务对象核对交付)反查页面、操作、数据流和未决问题。在项目的 `prd` 中运行 `python -I -B -X utf8 runtime/review.py --strict` 检查交付缺口，也可使用本机阅读页的「业务对象」。可按对象、控件和已归档版本导出 Markdown、JSON 或可离线筛选的 HTML。
+
 ## 打开项目
 
 - 双击项目的 `prd/prd.html` 可离线查看。页面与本机草稿不需要联网。
@@ -58,6 +64,7 @@ python -I -B -X utf8 interactive-prd/assets/workspace.py --root "D:/Projects/Sam
 
 ```powershell
 python -I -B -X utf8 test_install.py
+python -I -B -X utf8 test_review.py
 python -I -B -X utf8 interactive-prd-init/test_handoff.py
 python -I -B -X utf8 interactive-prd/assets/test_workspace.py
 ```

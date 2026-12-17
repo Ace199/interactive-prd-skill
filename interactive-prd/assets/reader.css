@@ -264,3 +264,12 @@ dialog .quiet { margin:10px 0 0 }
   header:has(#runtimeUpdate) { height:auto; flex-wrap:wrap; padding-block:8px; gap:8px }
   header:has(#runtimeUpdate) nav { flex-wrap:wrap }
 }
+
+#objectReview { flex:none; text-decoration:none; color:#2653bc; background:#edf3ff; border-radius:7px; padding:5px 10px; font-weight:500; font-size:13px }
+#objectReview:hover { background:#dee9ff }
+@media(max-width:1190px) { header:has(#objectReview) #product { display:none } }
+@media(max-width:1040px) {
+  body:has(#objectReview) { grid-template-rows:auto 1fr }
+  header:has(#objectReview) { flex-wrap:wrap; height:auto; padding-block:8px; gap:8px }
+  header:has(#objectReview) nav { flex-wrap:wrap }
+}

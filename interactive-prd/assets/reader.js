@@ -119,6 +119,16 @@ function startPrdReader() {
   }
   $('product').textContent = book.title;
   if (!embedded && location.protocol === 'http:' && location.hostname === '127.0.0.1') {
+    if (book.domain) {
+      const review = document.createElement('a');
+      review.textContent = '业务对象';
+      review.id = 'objectReview';
+      review.href = '/review';
+      review.target = '_blank';
+      review.rel = 'noopener';
+      review.title = '查看已保存的对象关系、读写入口和验收缺口';
+      $('product').after(review);
+    }
     fetch('/api/runtime', {cache:'no-store'}).then(response => response.ok && response.json())
       .then(info => {
         if (!info?.update) return;
@@ -233,6 +243,10 @@ function startPrdReader() {
     const prior = archivedDocument(records.editions);
     const same = (a,b) => a === b || JSON.stringify(a) === JSON.stringify(b);
     const doc = {baseName:records.baseName,revision:records.revision,activities:records.activities,updates:{}};
+    if (book.domain) {
+      doc.domain = clone(book.domain);
+      doc.buildHash = build?.hash || null;
+    }
     if (!same(prior?.items,records.base)) doc.base = records.base;
     if (!same(prior?.structure,records.baseStructure)) doc.baseStructure = records.baseStructure;
     if (!same(records.structure,records.baseStructure)) doc.structure = records.structure;
