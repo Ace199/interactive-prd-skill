@@ -72,14 +72,19 @@ window.createPrdStore = function createPrdStore({button,notify,ask,book,read,arc
       return true;
     } finally { busy = false; update(); }
   }
-  async function mirror(format,content) {
+  async function mirror(format,content,quiet = false) {
     if (!online) return;
     try {
       const response = await fetch('/api/export',{method:'POST',body:content,
         headers:{'X-PRD-Project':'1','X-PRD-Format':format}});
       if (!response.ok) throw Error();
-      notify('交付副本已保存到 ' + (await response.json()).path);
-    } catch { notify('已请求浏览器下载，未能保存到项目的 exports 文件夹。'); }
+      const {path} = await response.json();
+      if (!path) throw Error();
+      if (!quiet) notify('交付副本已保存到 ' + path);
+      return path;
+    } catch {
+      if (!quiet) notify('已请求浏览器下载，未能保存到项目的 exports 文件夹。');
+    }
   }
   button.onclick = () => {
     if (pending) {

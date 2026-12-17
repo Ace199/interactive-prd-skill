@@ -26,13 +26,28 @@ nav button { padding:6px 12px }
 }
 #original { border-color:transparent; color:var(--dim) }
 main { min-height:0; display:grid; grid-template-columns:minmax(0,1fr) clamp(346px,28vw,436px) }
-#stage { min-width:0; min-height:0; display:grid; place-items:center; grid-template:100% / 100%; margin:20px }
-#shell { border-radius:10px; overflow:hidden; background:white; box-shadow:0 0 0 1px #1d293915,0 4px 14px #18294812 }
+#stage { min-width:0; min-height:0; position:relative; margin:20px }
+#viewport { position:absolute; inset:-8px; padding:8px; display:flex; overflow:auto; overflow-anchor:none;
+  scrollbar-width:thin; scrollbar-color:#a6b4cb transparent; overscroll-behavior:contain }
+#viewport.panReady { cursor:grab; user-select:none }
+#viewport.panning { cursor:grabbing }
+/* Keep the pointer above both the embedded page and the region drawing layer. */
+#viewport.panReady #shell::after { content:""; position:absolute; inset:0; z-index:3 }
+#pageSize { flex:none; margin:auto; overflow:clip; border-radius:10px; background:white;
+  box-shadow:0 0 0 1px #1d293915,0 4px 14px #18294812 }
+#shell { position:relative; transform-origin:top left; overflow:hidden }
+#zoomTools { position:absolute; right:-8px; bottom:0; display:flex; align-items:center; gap:6px; padding:4px 5px 4px 10px;
+  border:1px solid #dbe3ef; border-radius:9px; background:white; box-shadow:0 2px 6px #19253c0a }
+#zoom { width:77px; height:24px; margin:0; cursor:pointer; accent-color:var(--blue) }
+#zoomReset { width:44px; padding:2px; font-size:12px; font-variant-numeric:tabular-nums; color:#31518a; border:0; border-radius:5px }
+#zoomReset:hover { background:#edf3ff; color:var(--blue) }
 iframe { border:0; display:block; width:100%; height:100% }
 .loadingPreview { position:absolute; inset:0; visibility:hidden }
-aside { min-height:0; min-width:0; background:white; border-left:1px solid var(--line); display:grid; grid-template-rows:auto auto minmax(0,1fr) auto }
+aside { min-height:0; min-width:0; background:white; border-left:1px solid var(--line); display:grid; grid-template-rows:auto auto minmax(0,1fr) }
 #switch { display:grid; grid-template-columns:1fr 1fr; background:#eef2f8; padding:4px; border-radius:10px; margin:20px 20px 0 }
-#switch button { padding:7px; font-size:14px; font-weight:600; color:var(--dim); background:none; border:0 }
+#switch kbd { position:absolute; right:10px; font:500 12px/18px system-ui; min-width:20px; border:1px solid #c7d1e0; border-radius:5px; background:#ffffffa6 }
+#switch [aria-pressed=true] kbd,#switch :disabled kbd { display:none }
+#switch button { position:relative; padding:7px; font-size:14px; font-weight:600; color:var(--dim); background:none; border:0 }
 #switch [aria-pressed=true] { background:white; color:var(--blue); box-shadow:0 1px 4px #1a2a461f }
 p,h2,h3 { margin:0 }
 p { white-space:pre-wrap; overflow-wrap:anywhere }
@@ -92,6 +107,10 @@ h3 { font-size:13px; margin:17px 0 6px }
 .browseSteps button { gap:4px }
 .browseSteps button:disabled { color:#64748b; background:transparent; opacity:.55 }
 #nextControl svg { order:1; transform:rotate(180deg) }
+@media(max-width:370px) {
+  #switch [aria-pressed=false] { padding-right:20px }
+  #switch kbd { right:5px; min-width:17px }
+}
 @media(max-width:345px) {
   .tools { gap:4px; padding-inline:10px }
   .browseSteps { gap:2px }
@@ -104,7 +123,7 @@ h3 { font-size:13px; margin:17px 0 6px }
 #detailToggle[aria-expanded=true] svg { transform:rotate(90deg) }
 #controlName { flex:1; overflow:hidden; text-overflow:ellipsis }
 #controlStatus { font-weight:500; font-size:11px }
-#detailBody { display:grid; grid-template-rows:minmax(0,1fr) auto; min-height:0 }
+#detailBody { display:grid; grid-template-rows:minmax(0,1fr); min-height:0 }
 #contents { padding:1px 20px 16px }
 .context { color:#657691; font-size:12px }
 @media (max-height:760px) {
@@ -119,22 +138,27 @@ h3 { font-size:13px; margin:17px 0 6px }
 textarea { display:block; width:100%; padding:8px 10px; border:1px solid #d3dbe8; resize:vertical; border-radius:7px; line-height:1.5; field-sizing:content; min-height:42px; max-height:260px }
 textarea::placeholder { color:#72819a; font-size:13px }
 textarea:focus { border-color:var(--blue); box-shadow:0 0 0 3px #275be316; outline:none }
-#copyCurrent { margin:8px 18px 14px; color:var(--blue) }
-#references { padding:10px 16px; border-top:1px solid var(--line); background:#f8faff; min-width:0 }
-#references .title { gap:10px; margin-bottom:6px }
+#referenceTools { min-width:0; border-bottom:1px solid var(--line) }
+aside:has(#detail[hidden]) #addCurrent { display:none }
+#references { margin:0 16px 10px; padding:9px 10px 10px; border:1px solid #d9e3f5; border-radius:10px; background:#f6f9ff; min-width:0 }
+#references .title { gap:6px; margin-bottom:8px }
 #refCount { margin-right:auto; font-size:13px }
 #references button { padding:4px 8px; font-size:12px }
 #clearRefs,.refRow button { background:none; color:var(--dim); border:0 }
-#refList { overflow:auto; max-height:min(19vh,168px); scrollbar-width:thin }
-.refRow { display:flex; align-items:center; gap:5px }
-.refRow button:first-child { flex:1; text-align:left; display:block; overflow:hidden; text-overflow:ellipsis; color:#24457f }
+#refList { display:flex; flex-wrap:wrap; gap:6px; overflow:auto; max-height:min(19vh,168px); scrollbar-width:thin; overscroll-behavior:contain }
+.refRow { display:flex; min-width:0; max-width:100%; background:white; border:1px solid #d9e3f5; border-radius:7px }
+#references .refRow button:first-child { display:block; text-align:left; overflow:hidden; text-overflow:ellipsis; color:#24457f; padding-right:4px }
+#references .refRow button:last-child { padding:4px; flex:none }
 .refRow button:hover { background:#e6efff }
+.refRow button:focus-visible { outline-offset:-2px }
 #copyText { height:180px; margin:12px 0; font-size:13px }
-#hintRow { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:9px 20px 12px; border-bottom:1px solid var(--line) }
-#hintRow #hint { padding:0; border:0 }
-#areaPick { padding:4px 7px; font-size:12px; color:#2553c8 }
+#hintRow { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:9px 16px 10px }
+#hintRow #hint { flex:1; min-width:0; padding:0; border:0 }
+#addCurrent,#areaPick { flex:none; padding:4px 7px; font-size:12px; color:#2553c8 }
+#addCurrent { background:#f3f7ff; border-color:#cedcff }
+#addCurrent:disabled { opacity:1; color:var(--dim); background:white; border-color:var(--line) }
+#addCurrent:not(:disabled):hover { background:#e6eeff }
 #areaPick[aria-pressed=true] { background:#275be3; color:white }
-#shell { position:relative }
 dialog { width:min(436px,94vw); max-height:88dvh; border:0; border-radius:16px; padding:24px; color:inherit; box-shadow:0 16px 64px #1d283b30 }
 dialog::backdrop { background:#16213559 }
 dialog .title { justify-content:space-between }
@@ -155,6 +179,12 @@ dialog p { font-size:13px; color:var(--dim); margin:8px 0 15px }
 input[type=radio] { accent-color:var(--blue); vertical-align:-2px; margin:0 4px 0 0 }
 .pair { display:grid; grid-template-columns:1fr 1fr; gap:9px }
 .pair small { font-size:11px }
+.exportGuide { font-size:12px; margin:6px 0 8px }
+#outputs:has(#agentDelivery:not([hidden])) { width:min(534px,94vw) }
+#agentRequest { height:min(262px,42dvh); resize:vertical; font-size:13px; padding:12px; line-height:1.65; background:#f8faff; scrollbar-width:thin }
+#agentDelivery .end { flex-wrap:wrap }
+#backToExport { margin-right:auto; border-color:transparent; color:var(--blue) }
+#agentDelivery button { padding:7px 10px }
 #diff { margin-top:7px }
 #compare { max-height:200px; font-size:12px; background:#f6f8fb; padding:0 11px; border-radius:7px }
 #compare p { margin:2px 0 8px; font-size:12px }
@@ -172,7 +202,7 @@ dialog .quiet { margin:10px 0 0 }
   nav { gap:6px }
   nav button { padding:6px 9px }
   main { display:block }
-  #stage { height:calc((100vw - 24px) * .66667 + 52px); margin:12px }
+  #stage { height:calc((100vw - 24px) * .66667 + 52px + 46px); margin:12px }
   aside { height:max(570px,80dvh); border:0; border-top:1px solid var(--line) }
   #switch { margin-top:12px }
 }

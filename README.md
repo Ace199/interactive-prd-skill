@@ -26,6 +26,8 @@ python -I -B -X utf8 install.py --dest "D:/Projects/Sample/prd/.agents/skills" -
 
 维护时用[对象关系与验收](interactive-prd/README.md#按业务对象核对交付)反查页面、操作、数据流和未决问题。在项目的 `prd` 中运行 `python -I -B -X utf8 runtime/review.py --strict` 检查交付缺口，也可使用本机阅读页的「业务对象」。可按对象、控件和已归档版本导出 Markdown、JSON 或可离线筛选的 HTML。
 
+在「导出文档」中选择 PRD 或 Spec，点「复制给 Agent」交给 Codex 生成文件，或直接下载 Markdown 或 ZIP。也可以[继续评审、整理规格或拆任务](interactive-prd/README.md#导出后交给-agent)。Matt Pocock 的 Skills 可按需选用，普通导出无需安装扩展。
+
 ## 打开项目
 
 - 双击项目的 `prd/prd.html` 可离线查看。页面与本机草稿不需要联网。

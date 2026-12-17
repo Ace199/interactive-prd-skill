@@ -191,7 +191,38 @@ window.connectPrd = function connectPrd({ resolve, locateRegion, settings, onRea
     return { id:hit.id, citationLabel:citationLabel(hit), kind:hit.kind || fallback.kind, label:hit.label || fallback.label,
       note:hit.note || fallback.note, context:context?.() || {} };
   }
+  let canPan = false, panHeld = false;
+  function releasePan() {
+    if (!panHeld) return;
+    panHeld = false;
+    send('pan',{active:false});
+  }
   function intercept(e) {
+    if (e.type === 'blur' && e.target === window) releasePan();
+    if (e.type === 'keyup' && e.key === ' ' && panHeld) {
+      releasePan();
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    // Key events stay in the iframe. Forward only recognized actions, never typed text.
+    const pan = canPan && e.key === ' ' && !document.querySelector('dialog[open]');
+    if (e.type === 'keydown' && (pan || /^a$/i.test(e.key) || (inspecting && /^s$/i.test(e.key))) &&
+        !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
+        !e.defaultPrevented && !e.isComposing && e.keyCode !== 229) {
+      const target = e.composedPath()[0];
+      if (!target.isContentEditable && !target.closest?.('input, textarea, select, [role="textbox"], [role="combobox"], [role="searchbox"]')) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (e.repeat) return;
+        if (pan) {
+          panHeld = true;
+          send('pan',{active:true});
+        } else if (e.key.toLowerCase() === 'a') send('toggle-mode');
+        else citeHovered();
+        return;
+      }
+    }
     if (!inspecting) return;
     const key = e.type.startsWith('key');
     const shortcut = key && (e.ctrlKey || e.metaKey) && /^[syz]$/i.test(e.key);
@@ -211,32 +242,41 @@ window.connectPrd = function connectPrd({ resolve, locateRegion, settings, onRea
       hovered = null;
       refresh();
     }
-    let cite = e.type === 'dblclick' && e.button === 0;
+    const cite = e.type === 'dblclick' && e.button === 0;
     if (cite || e.type === 'pointerdown' || (e.type === 'click' && e.detail === 0) ||
         (e.type === 'keydown' && !e.repeat && ['Enter',' '].includes(e.key))) {
-      let hit = identify(e.target);
-      if (!hit) return;
-      if (!explicit(hit.id)) hit = findControl(null, hit.el);
-      if (!hit) return;
-      preview = null;
-      selected = hit.el;
-      lastPick = hit;
-      hovered = null;
-      refresh();
-      // Native disabled form controls receive pointerdown but can suppress dblclick.
-      if (e.type === 'pointerdown') {
-        const prior = disabledPress;
-        disabledPress = e.button === 0 && e.target.closest(':disabled') ?
-          {el:hit.el, time:e.timeStamp, x:e.clientX, y:e.clientY} : null;
-        if (disabledPress && prior?.el === hit.el && e.timeStamp - prior.time < 450 &&
-            Math.hypot(e.clientX - prior.x, e.clientY - prior.y) <= 5) {
-          cite = true;
-          disabledPress = null;
-        }
-      }
-      const info = details(hit);
-      send(cite ? 'cite-control' : 'pick', info);
+      pickControl(e.target,cite,e);
     }
+  }
+  function pickControl(target,cite,e) {
+    let hit = identify(target);
+    if (!hit) return false;
+    if (!explicit(hit.id)) hit = findControl(null, hit.el);
+    if (!hit) return false;
+    preview = null;
+    selected = hit.el;
+    lastPick = hit;
+    hovered = null;
+    refresh();
+    // Native disabled form controls receive pointerdown but can suppress dblclick.
+    if (e?.type === 'pointerdown') {
+      const prior = disabledPress;
+      disabledPress = e.button === 0 && e.target.closest(':disabled') ?
+        {el:hit.el, time:e.timeStamp, x:e.clientX, y:e.clientY} : null;
+      if (disabledPress && prior?.el === hit.el && e.timeStamp - prior.time < 450 &&
+          Math.hypot(e.clientX - prior.x, e.clientY - prior.y) <= 5) {
+        cite = true;
+        disabledPress = null;
+      }
+    }
+    const info = details(hit);
+    send(cite ? 'cite-control' : 'pick', info);
+    return true;
+  }
+  function citeHovered() {
+    // A keypress targets the focused element, which can differ from the control under the pointer.
+    const path = document.querySelectorAll(':hover');
+    if (!pickControl(path[path.length-1],true)) send('cite-current');
   }
   function describeArea(left, top, right, bottom) {
     const cx = (left + right) / 2, cy = (top + bottom) / 2;
@@ -296,6 +336,11 @@ window.connectPrd = function connectPrd({ resolve, locateRegion, settings, onRea
   window.addEventListener('resize', () => requestAnimationFrame(refresh));
   window.addEventListener('message', (e) => {
     if (e.source !== parent || e.origin !== origin || e.data?.channel !== 'interactive-prd/1') return;
+    if (e.data.type === 'pan-enabled') {
+      canPan = e.data.enabled === true;
+      if (!canPan) releasePan();
+      return;
+    }
     if (e.data.type === 'check-refresh') {
       send('refresh-state', { dirty:hasUnsavedChanges?.() !== false });
       return;
@@ -326,6 +371,7 @@ window.connectPrd = function connectPrd({ resolve, locateRegion, settings, onRea
       send('mode', { inspect:inspecting });
     }
     if (e.data.type === 'clear') clear();
+    if (e.data.type === 'cite-hover' && inspecting) return citeHovered();
     if (e.data.type === 'preview' && inspecting) {
       const {id} = e.data;
       const hit = explicit(id) && findControl(id);
