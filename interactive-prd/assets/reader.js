@@ -138,7 +138,7 @@ function startPrdReader() {
         link.title = '当前基座 ' + info.current + '，打开升级与回退说明';
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
-        link.href = 'https://github.com/Ace199/interactive-prd#runtime';
+        link.href = 'https://github.com/Ace199/interactive-prd-skill#runtime';
         $('product').after(link);
       }).catch(() => {}); // Local static hosts may have no version endpoint.
   }

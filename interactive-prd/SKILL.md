@@ -82,7 +82,7 @@ python -I -B -X utf8 ../interactive-prd-init/setup_prd.py board "D:/Projects/Sam
 
 - `project.json` 存编号、标题、资料版本、画板参数和对象分组。`objects` 将文件名映射到控件编号前缀，按配置顺序匹配完整编号或以连字符分隔的前缀。未匹配的归入 `other`。交互和数据流随触发控件分组，跨组关联使用稳定编号。
 - `prd.html` 是阅读入口，`prototype/index.html` 是原型入口。项目使用自己的 `runtime/`。迁移前运行 `python -I -B -X utf8 runtime/workspace.py portable`。用 `status --offline` 查看基座与已安装版本，`status` 使用用户共享的 7 天远端缓存，只有用户要求立即检查时才用 `status --refresh`。在项目阅读器的本机服务模式下自动提示新版，离线页面不联网。
-- 仅当用户明确需要升级时，关闭服务，核对差异，按[升级与回退说明](https://github.com/Ace199/interactive-prd#runtime)使用受信任的新版 Skill。先保留本地改动，检查升级后生成的备份和可移植性。不要把工具升级记作用户新建的 PRD 版本。
+- 仅当用户明确需要升级时，关闭服务，核对差异，按[升级与回退说明](https://github.com/Ace199/interactive-prd-skill#runtime)使用受信任的新版 Skill。先保留本地改动，检查升级后生成的备份和可移植性。不要把工具升级记作用户新建的 PRD 版本。
 - 对象 JSON、`runtime/project-data.js`、`decisions/index.json` 与 `versions/history.json` 由工具生成。决定依据在项目日志里。可交互历史快照存入 `versions/`，服务页导出的 PRD、Spec 副本存入 `exports/`。不得把项目资料写进 Skill 安装目录。
 
 ### 维护已有工作区

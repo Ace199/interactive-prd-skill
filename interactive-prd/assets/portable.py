@@ -7,7 +7,7 @@ import tempfile
 import time
 from urllib.request import urlopen
 
-URL = 'https://raw.githubusercontent.com/Ace199/interactive-prd/main/interactive-prd/assets/version.json'
+URL = 'https://raw.githubusercontent.com/Ace199/interactive-prd-skill/main/interactive-prd/assets/version.json'
 WEEK = 7 * 24 * 60 * 60
 
 

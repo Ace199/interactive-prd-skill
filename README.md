@@ -1,4 +1,4 @@
-# Interactive PRD · 交互式需求文档
+# Interactive PRD Skill · 交互式需求文档
 
 把可以操作的 HTML 原型、控件说明、数据流和验收条件放在同一页。试用原型时选中控件或框选区域，把引用复制给 Codex 等 Agent，沿相关页面一起核对需求。对话在原来的 Agent 中进行。
 
@@ -11,7 +11,7 @@
 
 ## 安装
 
-下载或克隆仓库，在仓库根目录用 Python 3.9+ 执行。脚本使用标准库，按清单安装两个同级 Skill。将示例路径换成你的项目目录。若直接在 Codex 打开项目的 `prd`，就把路径设为这个目录下的 `.agents/skills`。
+下载或克隆 [interactive-prd-skill](https://github.com/Ace199/interactive-prd-skill)，在仓库根目录用 Python 3.9+ 执行。脚本使用标准库，按清单安装两个同级 Skill。将示例路径换成你的项目目录。若直接在 Codex 打开项目的 `prd`，就把路径设为这个目录下的 `.agents/skills`。
 
 ```powershell
 python -I -B -X utf8 install.py --dest "D:/Projects/Sample/prd/.agents/skills"
